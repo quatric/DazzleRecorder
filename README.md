@@ -242,3 +242,11 @@ ffmpeg without it); see `resources/licenses/`.
 `dvc100-capture --info -v` prints the AC97 codec's registers on the DVC100. The codec records its line input;
 if a board is wired to another input, try `DVC100_AC97="1a=0505"` (stereo mix) or `1a=0101`/`0202`/`0303`
 (CD, video, aux) in the environment, for example `DVC100_AC97="1a=0505" dvc100-capture --audio-only -a test.wav -t 5`.
+
+
+---
+
+## Contact
+
+- Email: quatricsoftware@gmail.com
+- Discord: https://discord.gg/GDsUqK498S
