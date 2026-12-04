@@ -467,6 +467,15 @@ void app_timestamped_path(const char *folder, const char *ext, char *out, int le
     int sep = fl && folder[fl - 1] != '/' && folder[fl - 1] != '\\';
     snprintf(out, (size_t)len, "%s%s" APP_NAME " %s.%s", folder, sep ? (DIR_SEP == '/' ? "/" : "\\") : "", stamp,
              ext);
+    /* a second file in the same second (two snapshots, or a quick stop and start) must not overwrite the first */
+    for (int n = 2; n < 1000; n++) {
+        FILE *f = app_fopen(out, "rb");
+        if (!f)
+            break;
+        fclose(f);
+        snprintf(out, (size_t)len, "%s%s" APP_NAME " %s (%d).%s", folder,
+                 sep ? (DIR_SEP == '/' ? "/" : "\\") : "", stamp, n, ext);
+    }
 }
 
 void app_default_folder(char *out, int len)
@@ -597,7 +606,7 @@ void app_set_setting_str(const char *key, const char *v)
             if (!strncmp(line, key, kl) && line[kl] == '=')
                 continue;
             size_t n = strlen(line);
-            if (used + n + 1 > cap) {
+            if (used + n + 2 > cap) {
                 char *b = realloc(all, cap *= 2);
                 if (!b)
                     break;
@@ -605,6 +614,8 @@ void app_set_setting_str(const char *key, const char *v)
             }
             memcpy(all + used, line, n + 1);
             used += n;
+            if (n && line[n - 1] != '\n') /* a last line without a newline would swallow the new key */
+                all[used++] = '\n', all[used] = 0;
         }
         fclose(f);
     }
@@ -648,6 +659,10 @@ int app_record_start_codec(app_t *a, const char *folder, int codec, int level, i
     static const int kbps[] = { 6000, 8000, 9500 };
     int quality = level < 0 ? 0 : level > 2 ? 2 : level;
     int h = level < 0 ? 0 : level >= REC_H264_LEVELS ? REC_H264_LEVELS - 1 : level;
+    if (app_is_recording(a)) { /* a second recorder would replace the first, which would then never be closed */
+        snprintf(err, (size_t)errlen, "Already recording");
+        return -1;
+    }
     make_dir(folder);
     app_timestamped_path(folder, rec_extension(codec), path, pathlen);
     recorder_opts_t o = {
@@ -694,17 +709,26 @@ static void *stop_thread(void *arg)
 
 void app_record_stop(app_t *a, app_done_cb done, void *user)
 {
+    stop_job_t *j = calloc(1, sizeof(*j));
     pthread_mutex_lock(&a->rec_lock);
     recorder_t *rec = a->rec;
     a->rec = NULL;
+    if (j)
+        snprintf(j->path, sizeof(j->path), "%s", a->rec_path);
     pthread_mutex_unlock(&a->rec_lock);
-    if (!rec)
+    if (!rec) {
+        free(j);
         return;
-    stop_job_t *j = calloc(1, sizeof(*j));
+    }
+    if (!j) { /* out of memory: still close the file */
+        int ok = rec_close(rec) == 0;
+        if (done)
+            done(user, ok, "");
+        return;
+    }
     j->rec = rec;
     j->done = done;
     j->user = user;
-    snprintf(j->path, sizeof(j->path), "%s", a->rec_path);
     pthread_t t;
     if (pthread_create(&t, NULL, stop_thread, j) == 0)
         pthread_detach(t);
@@ -754,7 +778,7 @@ int app_parse_stop_after(const char *text)
         return 0;
     char *end;
     double v = strtod(buf, &end);
-    if (end == buf || v < 0)
+    if (end == buf || !(v >= 0 && v < 1e9)) /* also rejects nan, and keeps the casts below in range */
         return -1;
     double minutes;
     if (*end == ':') { /* h:mm */
