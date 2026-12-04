@@ -16,6 +16,7 @@
 # uses WIN_PREFIX_<arch> for Windows); BUNDLE_FFMPEG=0 skips it.
 set -e
 cd "$(dirname "$0")/.."
+VERSION=${VERSION:-0.0.0-dev}
 ZIG=${ZIG:-zig}
 OUT=${OUT:-dist}
 CACHE=${ZIG_CACHE:-$PWD/build/zig-cache}
@@ -26,8 +27,8 @@ x86_64-linux-gnu.2.31 x86-linux-gnu.2.31 aarch64-linux-gnu.2.31 arm-linux-gnueab
 x86_64-linux-musl aarch64-linux-musl"}
 
 V=vendor/libusb
-COMMON="-O2 -Wall -Wextra -Wno-missing-field-initializers -std=gnu11 -Isrc -I$V"
-SRC="src/dvc100.c src/sysaudio.c src/recorder.c src/cc608.c src/app_core.c"
+COMMON="-O2 -Wall -Wextra -Wno-missing-field-initializers -std=gnu11 -Isrc -I$V -DAPP_VERSION=\"$VERSION\""
+SRC="src/dvc100.c src/sysaudio.c src/recorder.c src/cc608.c src/app_core.c src/updater.c"
 
 for t in $TARGETS; do
   name=$(echo "$t" | sed 's/\.2\.31$//')
@@ -40,8 +41,8 @@ for t in $TARGETS; do
 $V/os/threads_windows.c $V/os/windows_common.c $V/os/windows_usbdk.c $V/os/windows_winusb.c"
     FL="-I$V/config/windows -U_WIN32_WINNT -D_WIN32_WINNT=0x0601"
     OSSRC="src/audio_windows.c"
-    LIBS="-lole32 -loleaut32 -lwinmm -luuid -lsetupapi -ladvapi32"
-    GUI="src/gui_win32.c"; GUILIBS="-lcomctl32 -lcomdlg32 -lshell32 -lgdi32 -luser32 -Wl,--subsystem,windows"
+    LIBS="-lwininet -lole32 -loleaut32 -lwinmm -luuid -lsetupapi -ladvapi32"
+    GUI="src/gui_win32.c src/updater_win.c"; GUILIBS="-lcomctl32 -lcomdlg32 -lshell32 -lgdi32 -luser32 -Wl,--subsystem,windows"
     XPLD=
     case $t in
     x86_64-*)  wcc=$WIN_CC_x86_64;  karch=amd64; ff=x86_64-windows; xpver=2 ;;
@@ -71,7 +72,7 @@ $V/os/threads_posix.c $V/os/linux_usbfs.c $V/os/linux_netlink.c"
   esac
   echo "== $name ($CC)"
   $CC $COMMON $FL $LU $SRC $OSSRC src/capture.c $LIBS $XPLD -o "$OUT/$name/dvc100-capture$ext"
-  if [ -f "$GUI" ]; then
+  if [ -f "${GUI%% *}" ]; then
     $CC $COMMON $FL $LU $SRC $OSSRC $GUI $GUILIBS $LIBS $XPLD -o "$OUT/$name/DazzleRecorder$ext"
   fi
   if [ $os = windows ]; then

@@ -20,6 +20,7 @@
 #include <string.h>
 
 #include "app_core.h"
+#include "updater.h"
 
 enum {
     ID_INPUT = 100, ID_DEINT, ID_WIDE, ID_PREVIEW, ID_QUALITY, ID_FOLDER, ID_RECORD, ID_MONITOR, ID_LINEIN, ID_TIME, ID_STATUS, ID_METER_L,
@@ -1043,6 +1044,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     HACCEL accel = CreateAcceleratorTableW(acc, 4);
 
     ShowWindow(G.wnd, show);
+    upd_win_start(G.wnd, "DazzleRecorder");
     SetTimer(G.wnd, TIMER_FRAME, 15, NULL);
     SetTimer(G.wnd, TIMER_UI, 50, NULL);
 

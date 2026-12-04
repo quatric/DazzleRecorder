@@ -244,6 +244,10 @@ if a board is wired to another input, try `DVC100_AC97="1a=0505"` (stereo mix) o
 (CD, video, aux) in the environment, for example `DVC100_AC97="1a=0505" dvc100-capture --audio-only -a test.wav -t 5`.
 
 
+## Updates
+
+DazzleRecorder checks GitHub for a newer release when it starts and offers to install it (the Linux build asks with zenity or kdialog, and only shows the release page address without one). Set `DAZZLERECORDER_NO_UPDATE_CHECK=1` to turn the check off.
+
 ---
 
 ## Contact

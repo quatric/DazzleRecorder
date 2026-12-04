@@ -20,6 +20,7 @@
 #include <string.h>
 
 #include "app_core.h"
+#include "updater.h"
 #include "recorder.h"
 
 #ifndef GL_YCBCR_422_APPLE
@@ -657,6 +658,7 @@ static float place_row(NSArray *views, float x, float y, float h, float gap)
     [_window setFrameAutosaveName:@"DazzleRecorderWindow"];
     [_window center];
     [_window makeKeyAndOrderFront:nil];
+    upd_mac_start("DazzleRecorder");
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)note

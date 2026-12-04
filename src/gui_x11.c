@@ -7,6 +7,7 @@
  */
 #define _GNU_SOURCE
 #include "app_core.h"
+#include "updater.h"
 
 #include <dlfcn.h>
 #include <errno.h>
@@ -672,6 +673,49 @@ static void handle(XEvent *e)
     }
 }
 
+/* ---- self-update (updater.c): asks with zenity or kdialog, else just says so in the status bar ---- */
+
+/* 1 = yes, 0 = no, -1 = no dialog tool */
+static int ask_update(const char *text)
+{
+    char cmd[600];
+    snprintf(cmd, sizeof(cmd),
+             "zenity --question --title='Update available' --text='%s' --ok-label='Update Now' --cancel-label='Not Now' 2>/dev/null",
+             text);
+    int r = upd_run(cmd);
+    if (r != -1 && WIFEXITED(r) && WEXITSTATUS(r) != 127)
+        return WEXITSTATUS(r) == 0;
+    snprintf(cmd, sizeof(cmd), "kdialog --title 'Update available' --yesno '%s' 2>/dev/null", text);
+    r = upd_run(cmd);
+    if (r != -1 && WIFEXITED(r) && WEXITSTATUS(r) != 127)
+        return WEXITSTATUS(r) == 0;
+    return -1;
+}
+
+static void *update_thread(void *unused)
+{
+    (void)unused;
+    upd_t u;
+    char text[300], err[300], page[200];
+    if (!upd_check(APP_NAME, &u))
+        return NULL;
+    upd_page(&u, page, sizeof(page));
+    snprintf(text, sizeof(text), "%s %s is out (you have v%s). Update now? It downloads in the background and %s restarts when it is done.",
+             u.app, u.tag, upd_version(), u.app);
+    int yes = ask_update(text);
+    if (yes < 0) {
+        snprintf(text, sizeof(text), "%s %s is out: %s", u.app, u.tag, page);
+        set_status(text);
+    } else if (yes) {
+        set_status("Downloading the update...");
+        if (upd_install(&u, err, sizeof(err)) == 0)
+            __atomic_store_n(&G.finishing, -1, __ATOMIC_SEQ_CST); /* quit; the swap waits for the exit */
+        else
+            set_status(err);
+    }
+    return NULL;
+}
+
 int main(int argc, char **argv)
 {
     char err[400];
@@ -749,6 +793,9 @@ int main(int argc, char **argv)
     update_title();
     p_XMapWindow(G.dpy, G.wnd);
     p_XFlush(G.dpy);
+    pthread_t upd;
+    if (pthread_create(&upd, NULL, update_thread, NULL) == 0)
+        pthread_detach(upd);
 
     int fd = p_XConnectionNumber(G.dpy);
     unsigned long last_ui = 0;

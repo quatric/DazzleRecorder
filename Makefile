@@ -4,12 +4,13 @@ PREFIX  ?= /usr/local
 # Universal 2 (Intel + Apple silicon). 10.9 is the oldest macOS current
 # toolchains can still target (libarclite is gone from the SDK, so the ARC file is
 # compiled with -fobjc-arc but linked without it; libobjc has the ARC calls since 10.7); the arm64 slice is always 11.0 or later.
+VERSION      ?= 0.0.0-dev
 ARCHS        ?= x86_64 arm64
 MACOSX_MIN   ?= 10.9
 ARCHFLAGS     = $(foreach a,$(ARCHS),-arch $(a)) -mmacosx-version-min=$(MACOSX_MIN)
 
 V        = vendor/libusb
-CFLAGS  += -O2 -Wall -Wextra -std=gnu11 -Isrc $(ARCHFLAGS)
+CFLAGS  += -O2 -Wall -Wextra -std=gnu11 -Isrc -DAPP_VERSION=\"$(VERSION)\" $(ARCHFLAGS)
 # libusb is vendored and linked statically so the binaries and the app need nothing installed
 LUFLAGS  = -O2 -std=gnu11 -I$(V) -I$(V)/config/macos $(ARCHFLAGS) -w
 LUSRC    = $(V)/core.c $(V)/descriptor.c $(V)/hotplug.c $(V)/io.c $(V)/strerror.c $(V)/sync.c \
@@ -57,10 +58,16 @@ $(BUILD)/recorder.o: src/recorder.c src/recorder.h | $(BUILD)
 $(BUILD)/cc608.o: src/cc608.c src/cc608.h | $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
 
+$(BUILD)/updater_mac.o: src/updater_mac.m src/updater.h Makefile | $(BUILD)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/updater.o: src/updater.c src/updater.h Makefile | $(BUILD)
+	$(CC) $(CFLAGS) -c $< -o $@
+
 $(BUILD)/dvc100-capture: src/capture.c $(BUILD)/dvc100.o $(BUILD)/sysaudio.o $(BUILD)/audio_coreaudio.o $(BUILD)/recorder.o $(BUILD)/cc608.o $(LIBUSB)
 	$(CC) $(CFLAGS) $^ $(SYSLIBS) -o $@
 
-$(BUILD)/dazzle-capture-app: src/viewer.m $(BUILD)/dvc100.o $(BUILD)/sysaudio.o $(BUILD)/audio_coreaudio.o $(BUILD)/recorder.o $(BUILD)/cc608.o $(LIBUSB)
+$(BUILD)/dazzle-capture-app: src/viewer.m $(BUILD)/updater.o $(BUILD)/updater_mac.o $(BUILD)/dvc100.o $(BUILD)/sysaudio.o $(BUILD)/audio_coreaudio.o $(BUILD)/recorder.o $(BUILD)/cc608.o $(LIBUSB)
 	$(CC) $(CFLAGS) -fobjc-arc -c src/viewer.m -o $(BUILD)/viewer.o
 	$(CC) $(CFLAGS) $(BUILD)/viewer.o $(filter-out src/viewer.m,$^) $(SYSLIBS) \
 	    -framework Cocoa -framework AVFoundation -framework CoreMedia -framework CoreVideo \
@@ -75,7 +82,7 @@ $(BUILD)/dazzle-capture-app: src/viewer.m $(BUILD)/dvc100.o $(BUILD)/sysaudio.o 
 
 app: $(BUILD)/dazzle-capture-app resources/Info.plist resources/AppIcon.icns $(if $(filter 1,$(BUNDLE_FFMPEG)),$(FFMPEG))
 	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
-	sed 's/@MACOSX_MIN@/$(MACOSX_MIN)/' resources/Info.plist > "$(APP)/Contents/Info.plist"
+	sed -e 's/@MACOSX_MIN@/$(MACOSX_MIN)/' -e 's/@VERSION@/$(VERSION)/' resources/Info.plist > "$(APP)/Contents/Info.plist"
 	cp resources/AppIcon.icns "$(APP)/Contents/Resources/AppIcon.icns"
 	cp $(BUILD)/dazzle-capture-app "$(APP)/Contents/MacOS/DazzleRecorder"
 	if [ "$(BUNDLE_FFMPEG)" = 1 ]; then \
@@ -89,9 +96,13 @@ $(BUILD)/test_assembler: tests/test_assembler.c src/dvc100.c src/sysaudio.c src/
 $(BUILD)/test_cc608: tests/test_cc608.c src/cc608.c | $(BUILD)
 	$(CC) $(CFLAGS) $^ -lm -o $@
 
-test: $(BUILD)/test_assembler $(BUILD)/test_cc608
+$(BUILD)/test_updater: tests/test_updater.c src/updater.c | $(BUILD)
+	$(CC) $(CFLAGS) $^ -o $@
+
+test: $(BUILD)/test_assembler $(BUILD)/test_cc608 $(BUILD)/test_updater
 	$(BUILD)/test_assembler
 	$(BUILD)/test_cc608
+	$(BUILD)/test_updater
 
 install: all
 	install -d $(PREFIX)/bin
