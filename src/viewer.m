@@ -1299,6 +1299,7 @@ static const int kMpegKbps[] = { 6000, 8000, 9500 };
     int mins = sa_parse(_stopAfterPopup.stringValue.UTF8String);
     if (mins < 0)
         mins = (int)[NSUserDefaults.standardUserDefaults integerForKey:@"stopAfterMinutes"]; /* not a time: keep the last one */
+    mins = MAX(0, MIN(SA_MAX, mins));
     char lb[48];
     sa_label(mins, lb, sizeof(lb));
     _stopAfterPopup.stringValue = @(lb);
@@ -1356,6 +1357,7 @@ static const int kMpegKbps[] = { 6000, 8000, 9500 };
     }
     pthread_mutex_lock(&_recLock);
     _rec = rec;
+    _silenceFrames = _silenceFed = 0;
     pthread_mutex_unlock(&_recLock);
     _recPath = path;
     _recStart = NSDate.date;

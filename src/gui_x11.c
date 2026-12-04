@@ -187,6 +187,8 @@ static void spawn(const char *a, const char *b, const char *c)
         if (nul >= 0) {
             dup2(nul, 1);
             dup2(nul, 2);
+            if (nul > 2)
+                close(nul);
         }
         execlp(a, a, b, c, (char *)NULL);
         _exit(127);
@@ -255,7 +257,8 @@ static void toggle_record(void)
         set_status(err);
         return;
     }
-    snprintf(msg, sizeof(msg), "Recording %s MPEG-2 to %s", G.deint ? "deinterlaced" : "interlaced", base_name(path));
+    const char *fmt = G.quality == 14 ? "lossless" : G.quality >= 3 ? "H.264" : "MPEG-2";
+    snprintf(msg, sizeof(msg), "Recording %s %s to %s", G.deint ? "deinterlaced" : "interlaced", fmt, base_name(path));
     set_status(msg);
 }
 
@@ -327,8 +330,8 @@ static void press(int b)
             break;
         G.wide = !G.wide;
         app_set_widescreen(G.app, G.wide);
-    app_set_preview(G.app, G.preview);
         app_set_setting_int("widescreen", G.wide);
+        G.dirty_picture = 1;
         break;
     case B_MONITOR:
         G.monitor = !G.monitor;

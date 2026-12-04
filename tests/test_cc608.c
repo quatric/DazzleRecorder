@@ -172,6 +172,26 @@ int main(void)
     nlog = 0;
     XDS(0x01, 0x06, 0x40 | (1 << 3) | 3, 0x40 | (2 << 3) | 2);
     CHECK(nlog == 1 && !strcmp(logbuf[0], "XDS: Audio: main English (Stereo), second Spanish (Video descriptions)"));
+
+    /* long XDS program type packet (0x04) must not overflow */
+    nlog = 0;
+    XDS(0x01, 0x04,
+        0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28,
+        0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28,
+        0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28);
+    CHECK(nlog == 1 && strncmp(logbuf[0], "XDS: Program type: ", 19) == 0);
+
+    /* tab offset past column 32 followed by backspace must stay in bounds */
+    nlog = 0;
+    pair(c, 0, 0x14, 0x20);
+    pair(c, 0, 0x14, 0x52); /* PAC row 15, indent 28 */
+    pair(c, 0, 0x17, 0x23); /* tab offset +3 (col 32) */
+    pair(c, 0, 0x17, 0x23); /* tab offset +3 again */
+    pair(c, 0, 0x14, 0x21); /* BS */
+    pair(c, 0, 'X', 0x00);
+    pair(c, 0, 0x14, 0x2f);
+    CHECK(nlog == 1 && logbuf[0][0] == '[');
+
     cc608_free(c);
     if (fails) {
         printf("%d failures\n", fails);

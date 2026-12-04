@@ -261,9 +261,9 @@ void cc608_free(cc608_t *c) { free(c); }
 void cc608_counts(cc608_t *c, unsigned long *f1, unsigned long *f2)
 {
     if (f1)
-        *f1 = c->count[0];
+        *f1 = c ? c->count[0] : 0;
     if (f2)
-        *f2 = c->count[1];
+        *f2 = c ? c->count[1] : 0;
 }
 
 static void emit(cc608_t *c, const char *s)
@@ -400,7 +400,8 @@ static void misc_control(cc608_t *c, int idx, int b2)
     case 0x21: /* BS */
         if (h->col > 1) {
             h->col--;
-            (h->mode == 1 ? h->non : h->disp)[h->row][h->col] = 0;
+            if (h->col < COLS)
+                (h->mode == 1 ? h->non : h->disp)[h->row][h->col] = 0;
         }
         break;
     case 0x24: /* DER */
@@ -468,6 +469,7 @@ static void misc_control(cc608_t *c, int idx, int b2)
         break;
     case 0x2f: /* EOC: show what was loaded */
         c->text[idx] = 0;
+        tag_of(c, idx, tag);
         h = &c->cc[idx];
         {
             cell_t tmp[ROWS + 1][COLS + 1];
@@ -551,6 +553,8 @@ static void control(cc608_t *c, int field, int b1, int b2)
         if (b2 >= 0x21 && b2 <= 0x23) {
             chan_t *h = cur(c, idx);
             h->col += b2 - 0x20;
+            if (h->col > COLS - 1)
+                h->col = COLS - 1;
         }
         break;
     default:
@@ -745,7 +749,7 @@ static void xds_packet(cc608_t *c, int slot)
             return;
         case 0x04: {
             int k = snprintf(s, sizeof(s), "%sProgram type: ", pre);
-            for (int i = 0; i < n; i++) {
+            for (int i = 0; i < n && k >= 0 && k < (int)sizeof(s) - 1; i++) {
                 int b = d[i] & 0x7f;
                 if (b >= 0x20 && b < 0x80)
                     k += snprintf(s + k, sizeof(s) - (size_t)k, "%s%s", i ? ", " : "", ptype[b - 0x20]);
@@ -876,6 +880,8 @@ static int parity_ok(uint8_t v)
 
 void cc608_pair(cc608_t *c, int field, uint8_t r1, uint8_t r2)
 {
+    if (!c)
+        return;
     field &= 1;
     const int ok1 = parity_ok(r1), ok2 = parity_ok(r2);
     const int in_xds = field == 1 && (c->xcur >= 0 || (ok1 && (r1 & 0x7f) > 0 && (r1 & 0x7f) < 0x10));
@@ -931,7 +937,7 @@ void cc608_pair(cc608_t *c, int field, uint8_t r1, uint8_t r2)
 void cc608_frame(cc608_t *c, const uint8_t *yuyv, int width, int height, int top_first)
 {
     uint8_t y[MAXN];
-    if (width < 400 || width > MAXN)
+    if (!c || !yuyv || width < 400 || width > MAXN)
         return;
     const size_t stride = (size_t)width * 2;
     for (int f = 0; f < 2; f++) {

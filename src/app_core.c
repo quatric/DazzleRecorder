@@ -237,7 +237,9 @@ static void start_audio(app_t *a)
     int r;
     a->audio_problem[0] = 0;
     if ((r = dvc100_audio_start(a->dev, audio_cb, a, &a->audio_rate)) == 0) {
+        pthread_mutex_lock(&a->rec_lock);
         a->audio_ok = 1;
+        pthread_mutex_unlock(&a->rec_lock);
         monitor_ring_restart(&a->ring);
         if (!a->out) {
             a->out = sa_output_start(a->audio_rate, output_cb, a);
@@ -284,19 +286,27 @@ app_t *app_open(dvc100_input_t input, dvc100_norm_t norm, char *err, int errlen)
         const char *hint = "app.";
 #endif
 #ifdef _WIN32
-        if (r == DVC100_ERR_NO_DRIVER)
-            snprintf(err, (size_t)errlen,
-                     "%s.\n\nThe Dazzle driver (WinUSB, or libusbK on Windows XP to 8.0) needs to be installed for it. "
-                     "This takes a few seconds and needs administrator rights.",
-                     dvc100_strerror(r));
-        else
+        if (r == DVC100_ERR_NO_DRIVER) {
+            if (err && errlen > 0)
+                snprintf(err, (size_t)errlen,
+                         "%s.\n\nThe Dazzle driver (WinUSB, or libusbK on Windows XP to 8.0) needs to be installed for it. "
+                         "This takes a few seconds and needs administrator rights.",
+                         dvc100_strerror(r));
+        } else
 #endif
-        snprintf(err, (size_t)errlen, "%s.\n\nCheck that the device is plugged in and not in use by another %s",
-                 dvc100_strerror(r), hint);
+        if (err && errlen > 0)
+            snprintf(err, (size_t)errlen, "%s.\n\nCheck that the device is plugged in and not in use by another %s",
+                     dvc100_strerror(r), hint);
         dvc100_close(dev);
         return NULL;
     }
     app_t *a = calloc(1, sizeof(*a));
+    if (!a) {
+        if (err && errlen > 0)
+            snprintf(err, (size_t)errlen, "out of memory");
+        dvc100_close(dev);
+        return NULL;
+    }
     a->dev = dev;
     for (int i = 0; i < 5; i++)
         a->pic[i] = pic_default[i];
@@ -315,8 +325,15 @@ app_t *app_open(dvc100_input_t input, dvc100_norm_t norm, char *err, int errlen)
     pthread_mutex_init(&a->cc_lock, NULL);
     pthread_mutex_init(&a->cc_log_lock, NULL);
 
+    if (!a->rgb || !a->spare || !a->blend) {
+        if (err && errlen > 0)
+            snprintf(err, (size_t)errlen, "out of memory");
+        app_close(a);
+        return NULL;
+    }
     if ((r = dvc100_start(dev, frame_cb, a))) {
-        snprintf(err, (size_t)errlen, "Video streaming failed: %s", dvc100_strerror(r));
+        if (err && errlen > 0)
+            snprintf(err, (size_t)errlen, "Video streaming failed: %s", dvc100_strerror(r));
         app_close(a);
         return NULL;
     }
@@ -497,6 +514,8 @@ void app_default_folder(char *out, int len)
         if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_MYVIDEO, NULL, 0, xp)))
             WideCharToMultiByte(CP_UTF8, 0, xp, -1, out, len, NULL, NULL);
     }
+    if (sh)
+        FreeLibrary(sh);
     if (!out[0]) {
         const char *p = getenv("USERPROFILE");
         snprintf(out, (size_t)len, "%s", p ? p : ".");
@@ -656,6 +675,14 @@ int app_record_start(app_t *a, const char *folder, int quality, int deinterlace,
 int app_record_start_codec(app_t *a, const char *folder, int codec, int level, int deinterlace, char *path,
                            int pathlen, char *err, int errlen)
 {
+    pthread_mutex_lock(&a->rec_lock);
+    int busy = a->rec != NULL;
+    pthread_mutex_unlock(&a->rec_lock);
+    if (busy) {
+        if (err && errlen > 0)
+            snprintf(err, (size_t)errlen, "A recording is already in progress");
+        return -1;
+    }
     static const int kbps[] = { 6000, 8000, 9500 };
     int quality = level < 0 ? 0 : level > 2 ? 2 : level;
     int h = level < 0 ? 0 : level >= REC_H264_LEVELS ? REC_H264_LEVELS - 1 : level;
@@ -885,8 +912,11 @@ static void png_chunk(FILE *f, const char *type, const uint8_t *data, uint32_t l
     be32(h, len);
     memcpy(h + 4, type, 4);
     fwrite(h, 1, 8, f);
-    fwrite(data, 1, len, f);
-    uint32_t c = crc32_update(crc32_update(0, (const uint8_t *)type, 4), data, len);
+    if (data && len)
+        fwrite(data, 1, len, f);
+    uint32_t c = crc32_update(0, (const uint8_t *)type, 4);
+    if (data && len)
+        c = crc32_update(c, data, len);
     be32(h, c);
     fwrite(h, 1, 4, f);
 }
@@ -935,7 +965,8 @@ static int write_png(const char *path, const uint8_t *rgb, int w, int h)
     png_chunk(f, "IEND", NULL, 0);
     free(z);
     free(raw);
-    return fclose(f) ? -1 : 0;
+    int bad = ferror(f);
+    return (fclose(f) || bad) ? -1 : 0;
 }
 
 int app_snapshot(app_t *a, const char *folder, char *path, int pathlen, char *err, int errlen)

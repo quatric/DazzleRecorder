@@ -11,6 +11,7 @@
 
 #include <errno.h>
 #include <pthread.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +26,7 @@ typedef HANDLE pipe_t;
 #ifndef LEGACY_MAC
 #include <spawn.h>
 #endif
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #ifdef __APPLE__
@@ -71,6 +73,16 @@ struct recorder {
 
     pthread_t vthread, athread;
 };
+
+static void set_err(char *err, int errlen, const char *fmt, ...)
+{
+    if (!err || errlen <= 0)
+        return;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(err, (size_t)errlen, fmt, ap);
+    va_end(ap);
+}
 
 /* ---- platform: pipes, the ffmpeg child, finding ffmpeg ---- */
 
@@ -202,14 +214,14 @@ static int spawn_ffmpeg(recorder_t *r, const char *ffmpeg, const char **argv, ch
                               PIPE_TYPE_BYTE | PIPE_WAIT, 1, 1 << 20, 0, 0, NULL);
     if (r->afd == INVALID_HANDLE_VALUE) {
         r->afd = NULL;
-        snprintf(err, (size_t)errlen, "cannot create the audio pipe (error %lu)", GetLastError());
+        set_err(err, errlen, "cannot create the audio pipe (error %lu)", GetLastError());
         return -1;
     }
 
     SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
     HANDLE vread = NULL, nul;
     if (!CreatePipe(&vread, &r->vfd, &sa, 1 << 20)) {
-        snprintf(err, (size_t)errlen, "cannot create the video pipe (error %lu)", GetLastError());
+        set_err(err, errlen, "cannot create the video pipe (error %lu)", GetLastError());
         return -1;
     }
     SetHandleInformation(r->vfd, HANDLE_FLAG_INHERIT, 0);
@@ -236,7 +248,7 @@ static int spawn_ffmpeg(recorder_t *r, const char *ffmpeg, const char **argv, ch
     if (nul != INVALID_HANDLE_VALUE)
         CloseHandle(nul);
     if (!ok) {
-        snprintf(err, (size_t)errlen, "cannot start %s (error %lu)", ffmpeg, e);
+        set_err(err, errlen, "cannot start %s (error %lu)", ffmpeg, e);
         return -1;
     }
     CloseHandle(pi.hThread);
@@ -288,7 +300,11 @@ static int connect_audio_pipe(recorder_t *r)
     return 0;
 }
 
-static int is_file(const char *path) { return access(path, X_OK) == 0; }
+static int is_file(const char *path)
+{
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode) && access(path, X_OK) == 0;
+}
 
 static int exe_dir(char *out, size_t len)
 {
@@ -324,11 +340,11 @@ static int spawn_ffmpeg(recorder_t *r, const char *ffmpeg, const char **argv, ch
     int vp[2], ap[2];
     snprintf(audio_arg, audio_len, "pipe:3");
     if (pipe(vp)) {
-        snprintf(err, (size_t)errlen, "pipe: %s", strerror(errno));
+        set_err(err, errlen, "pipe: %s", strerror(errno));
         return -1;
     }
     if (pipe(ap)) {
-        snprintf(err, (size_t)errlen, "pipe: %s", strerror(errno));
+        set_err(err, errlen, "pipe: %s", strerror(errno));
         close(vp[0]);
         close(vp[1]);
         return -1;
@@ -365,7 +381,7 @@ static int spawn_ffmpeg(recorder_t *r, const char *ffmpeg, const char **argv, ch
     close(vp[0]);
     close(ap[0]);
     if (rc) {
-        snprintf(err, (size_t)errlen, "cannot start %s: %s", ffmpeg, strerror(rc));
+        set_err(err, errlen, "cannot start %s: %s", ffmpeg, strerror(rc));
         close(vp[1]);
         close(ap[1]);
         return -1;
@@ -418,6 +434,11 @@ static void *video_writer(void *arg)
     const double fps = r->o.pal ? 25.0 : 30000.0 / 1001.0;
     int have_frame = 0;
 
+    if (!frame || !planar) {
+        __atomic_store_n(&r->failed, 1, __ATOMIC_RELEASE);
+        goto out;
+    }
+
     for (;;) {
         pthread_mutex_lock(&r->lock);
         while (!r->vcount && !r->closing)
@@ -457,7 +478,7 @@ static void *video_writer(void *arg)
         int copies = 1;
         do {
             if (write_all(r, r->vfd, "FRAME\n", 6) || write_all(r, r->vfd, planar, r->frame_bytes)) {
-                r->failed = 1;
+                __atomic_store_n(&r->failed, 1, __ATOMIC_RELEASE);
                 goto out;
             }
             pthread_mutex_lock(&r->lock);
@@ -485,7 +506,7 @@ static void *audio_writer(void *arg)
     recorder_t *r = arg;
     uint8_t buf[8192];
     if (connect_audio_pipe(r))
-        r->failed = 1;
+        __atomic_store_n(&r->failed, 1, __ATOMIC_RELEASE);
     for (;;) {
         pthread_mutex_lock(&r->lock);
         while (!r->acount && !r->closing)
@@ -501,10 +522,10 @@ static void *audio_writer(void *arg)
         r->acount -= n;
         pthread_mutex_unlock(&r->lock);
 
-        if (r->failed)
+        if (__atomic_load_n(&r->failed, __ATOMIC_ACQUIRE))
             continue; /* keep draining so the ring never fills */
         if (write_all(r, r->afd, buf, n)) {
-            r->failed = 1;
+            __atomic_store_n(&r->failed, 1, __ATOMIC_RELEASE);
             continue;
         }
         pthread_mutex_lock(&r->lock);
@@ -531,18 +552,22 @@ recorder_t *rec_open(const char *path, const recorder_opts_t *opts, char *err, i
 {
     const char *ffmpeg = rec_find_ffmpeg();
     if (!ffmpeg) {
-        snprintf(err, (size_t)errlen,
+        set_err(err, errlen,
 #ifdef _WIN32
-                 "ffmpeg.exe not found (it ships next to this program; or put one on PATH, or set DVC100_FFMPEG)"
+                "ffmpeg.exe not found (it ships next to this program; or put one on PATH, or set DVC100_FFMPEG)"
 #elif defined(__APPLE__)
-                 "ffmpeg not found (it ships inside DazzleRecorder.app; or brew install ffmpeg, or set DVC100_FFMPEG)"
+                "ffmpeg not found (it ships inside DazzleRecorder.app; or brew install ffmpeg, or set DVC100_FFMPEG)"
 #else
-                 "ffmpeg not found (install the ffmpeg package, or set DVC100_FFMPEG)"
+                "ffmpeg not found (install the ffmpeg package, or set DVC100_FFMPEG)"
 #endif
         );
         return NULL;
     }
     recorder_t *r = calloc(1, sizeof(*r));
+    if (!r) {
+        set_err(err, errlen, "out of memory");
+        return NULL;
+    }
     r->o = *opts;
     if (!r->o.video_kbps)
         r->o.video_kbps = 8000;
@@ -685,6 +710,23 @@ recorder_t *rec_open(const char *path, const recorder_opts_t *opts, char *err, i
     for (int i = 0; i < VQUEUE; i++)
         r->vq[i] = malloc(r->frame_bytes);
     r->aring = malloc(ARING);
+    int mem_ok = r->aring != NULL;
+    for (int i = 0; i < VQUEUE; i++)
+        if (!r->vq[i])
+            mem_ok = 0;
+    if (!mem_ok) {
+        for (int i = 0; i < VQUEUE; i++)
+            free(r->vq[i]);
+        free(r->aring);
+        close_pipe(&r->vfd);
+        close_pipe(&r->afd);
+        wait_child(r);
+        pthread_mutex_destroy(&r->lock);
+        pthread_cond_destroy(&r->cond);
+        free(r);
+        set_err(err, errlen, "out of memory");
+        return NULL;
+    }
     pthread_create(&r->vthread, NULL, video_writer, r);
     pthread_create(&r->athread, NULL, audio_writer, r);
     return r;
@@ -692,6 +734,8 @@ recorder_t *rec_open(const char *path, const recorder_opts_t *opts, char *err, i
 
 void rec_video(recorder_t *r, const uint8_t *yuyv)
 {
+    if (!r || !yuyv)
+        return;
     pthread_mutex_lock(&r->lock);
     if (!r->closing) {
         r->started = 1;
@@ -709,6 +753,8 @@ void rec_video(recorder_t *r, const uint8_t *yuyv)
 
 void rec_audio(recorder_t *r, const int16_t *samples, int frames)
 {
+    if (!r || !samples || frames <= 0)
+        return;
     size_t bytes = (size_t)frames * 4;
     const uint8_t *p = (const uint8_t *)samples;
     pthread_mutex_lock(&r->lock);
@@ -725,6 +771,8 @@ void rec_audio(recorder_t *r, const int16_t *samples, int frames)
 
 double rec_seconds(recorder_t *r)
 {
+    if (!r)
+        return 0.0;
     pthread_mutex_lock(&r->lock);
     double s = (double)r->audio_in / r->o.audio_rate;
     pthread_mutex_unlock(&r->lock);
@@ -742,7 +790,7 @@ int rec_close(recorder_t *r)
     pthread_join(r->vthread, NULL);
     pthread_join(r->athread, NULL);
 
-    int ok = wait_child(r) == 0 && !r->failed;
+    int ok = wait_child(r) == 0 && !__atomic_load_n(&r->failed, __ATOMIC_ACQUIRE);
     if (r->dropped || r->repeated)
         fprintf(stderr, "recorder: %llu frames dropped, %llu repeated to keep A/V sync\n",
                 (unsigned long long)r->dropped, (unsigned long long)r->repeated);

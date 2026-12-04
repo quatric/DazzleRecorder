@@ -524,7 +524,8 @@ static void toggle_record(void)
         return;
     }
     set_recording_ui(1);
-    snprintf(msg, sizeof(msg), "Recording %s MPEG-2 to %s", deint ? "deinterlaced" : "interlaced", base_name(path));
+    const char *fmt = q == 14 ? "lossless" : q >= 3 ? "H.264" : "MPEG-2";
+    snprintf(msg, sizeof(msg), "Recording %s %s to %s", deint ? "deinterlaced" : "interlaced", fmt, base_name(path));
     set_status(msg);
 }
 
@@ -869,8 +870,10 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 /* Runs dazzle-driver.exe (next to this program) elevated and waits for it. */
 static void run_driver_installer(void)
 {
-    wchar_t exe[MAX_PATH];
-    GetModuleFileNameW(NULL, exe, MAX_PATH);
+    wchar_t exe[MAX_PATH + 32];
+    DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
+    if (!n || n >= MAX_PATH)
+        return;
     wchar_t *slash = wcsrchr(exe, L'\\');
     if (slash)
         slash[1] = 0;

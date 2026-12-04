@@ -401,9 +401,14 @@ static void *capture_thread(void *arg)
                 const int16_t *pcm = native_convert(in, data, frames, flags & AUDCLNT_BUFFERFLAGS_SILENT);
                 if (pcm)
                     in->cb(pcm, (int)frames, in->user);
+            } else if (flags & AUDCLNT_BUFFERFLAGS_SILENT) {
+                static const int16_t zeros[960 * 2] = { 0 };
+                for (UINT32 left = frames; left > 0;) {
+                    UINT32 chunk = left > 960 ? 960 : left;
+                    in->cb(zeros, (int)chunk, in->user);
+                    left -= chunk;
+                }
             } else {
-                if (flags & AUDCLNT_BUFFERFLAGS_SILENT)
-                    memset(data, 0, (size_t)frames * 4);
                 in->cb((const int16_t *)(const void *)data, (int)frames, in->user);
             }
             IAudioCaptureClient_ReleaseBuffer(cc, frames);

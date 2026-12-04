@@ -1306,20 +1306,22 @@ static int pick_alt_setting(dvc100_t *dev)
     if (r)
         return r;
     int best_alt = -1, best = 0;
-    const struct libusb_interface *itf = &cfg->interface[VIDEO_IFACE];
-    for (int a = 0; a < itf->num_altsetting; a++) {
-        const struct libusb_interface_descriptor *d = &itf->altsetting[a];
-        for (int e = 0; e < d->bNumEndpoints; e++) {
-            const struct libusb_endpoint_descriptor *ep = &d->endpoint[e];
-            if (ep->bEndpointAddress != VIDEO_EP ||
-                (ep->bmAttributes & 3) != LIBUSB_TRANSFER_TYPE_ISOCHRONOUS)
-                continue;
-            int mps = ep->wMaxPacketSize;
-            int size = (mps & 0x7ff) * (1 + ((mps >> 11) & 3));
-            dbg(1, "alt %d: ep 0x82 packet size %d", d->bAlternateSetting, size);
-            if (size > best) {
-                best = size;
-                best_alt = d->bAlternateSetting;
+    if (cfg->bNumInterfaces > VIDEO_IFACE) {
+        const struct libusb_interface *itf = &cfg->interface[VIDEO_IFACE];
+        for (int a = 0; a < itf->num_altsetting; a++) {
+            const struct libusb_interface_descriptor *d = &itf->altsetting[a];
+            for (int e = 0; e < d->bNumEndpoints; e++) {
+                const struct libusb_endpoint_descriptor *ep = &d->endpoint[e];
+                if (ep->bEndpointAddress != VIDEO_EP ||
+                    (ep->bmAttributes & 3) != LIBUSB_TRANSFER_TYPE_ISOCHRONOUS)
+                    continue;
+                int mps = ep->wMaxPacketSize;
+                int size = (mps & 0x7ff) * (1 + ((mps >> 11) & 3));
+                dbg(1, "alt %d: ep 0x82 packet size %d", d->bAlternateSetting, size);
+                if (size > best) {
+                    best = size;
+                    best_alt = d->bAlternateSetting;
+                }
             }
         }
     }
@@ -1638,7 +1640,7 @@ void dvc100_stop(dvc100_t *dev)
 
 static void audio_packet(dvc100_t *dev, const uint8_t *p, size_t len)
 {
-    if (!dev->audio_cb)
+    if (!dev->audio_cb || len < 4)
         return;
 #if defined(__BIG_ENDIAN__) || (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
     /* USB audio is little-endian; callers get samples in the CPU's order (PowerPC Macs) */
