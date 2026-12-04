@@ -297,7 +297,7 @@ static void wavein_capture(sa_input_t *in, int line)
     in->ok = 1;
     waveInStart(wi);
     SetEvent(in->ready);
-    while (!in->quit) {
+    while (!__atomic_load_n(&in->quit, __ATOMIC_ACQUIRE)) {
         WaitForSingleObject(ev, 50);
         for (int i = 0; i < WIN_BUFS; i++) {
             if (!(hdr[i].dwFlags & WHDR_DONE))
@@ -388,10 +388,10 @@ static void *capture_thread(void *arg)
     in->ok = 1;
     SetEvent(in->ready);
 
-    while (!in->quit) {
+    while (!__atomic_load_n(&in->quit, __ATOMIC_ACQUIRE)) {
         Sleep(5);
         UINT32 avail = 0;
-        while (!in->quit && SUCCEEDED(IAudioCaptureClient_GetNextPacketSize(cc, &avail)) && avail) {
+        while (!__atomic_load_n(&in->quit, __ATOMIC_ACQUIRE) && SUCCEEDED(IAudioCaptureClient_GetNextPacketSize(cc, &avail)) && avail) {
             BYTE *data;
             UINT32 frames;
             DWORD flags;
@@ -461,7 +461,7 @@ void sa_input_stop(sa_input_t *in)
 {
     if (!in)
         return;
-    in->quit = 1;
+    __atomic_store_n(&in->quit, 1, __ATOMIC_RELEASE);
     pthread_join(in->thread, NULL);
     CloseHandle(in->ready);
     free(in->conv);
@@ -489,7 +489,7 @@ static void *playback_thread(void *arg)
 {
     sa_output_t *out = arg;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
-    while (!out->quit) {
+    while (!__atomic_load_n(&out->quit, __ATOMIC_ACQUIRE)) {
         for (int i = 0; i < OUT_BUFS; i++) {
             WAVEHDR *h = &out->hdr[i];
             if (h->dwUser && !(h->dwFlags & WHDR_DONE))
@@ -538,7 +538,7 @@ void sa_output_stop(sa_output_t *out)
     if (!out)
         return;
     if (out->thread) {
-        out->quit = 1;
+        __atomic_store_n(&out->quit, 1, __ATOMIC_RELEASE);
         SetEvent(out->event);
         pthread_join(out->thread, NULL);
     }

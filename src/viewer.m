@@ -540,7 +540,7 @@ static void audio_cb(const int16_t *s, int frames, void *user)
     }
     pthread_mutex_unlock(&_recLock);
 
-    if (!_previewOn)
+    if (!__atomic_load_n(&_previewOn, __ATOMIC_RELAXED))
         return;
     CVPixelBufferRef pb = NULL;
     if (CVPixelBufferPoolCreatePixelBuffer(NULL, _pool, &pb) != kCVReturnSuccess)
@@ -548,10 +548,11 @@ static void audio_cb(const int16_t *s, int frames, void *user)
     CVPixelBufferLockBaseAddress(pb, 0);
     uint8_t *dst = CVPixelBufferGetBaseAddress(pb);
     size_t dstride = CVPixelBufferGetBytesPerRow(pb), sstride = (size_t)f->width * 2;
+    const int deint = __atomic_load_n(&_deinterlace, __ATOMIC_RELAXED);
     for (int y = 0; y < f->height; y++) {
         const uint8_t *src = f->data + (size_t)y * sstride;
         uint8_t *d = dst + (size_t)y * dstride;
-        if (_deinterlace && y + 1 < f->height) {
+        if (deint && y + 1 < f->height) {
             /* preview only: line blend, cheap and removes combing on motion */
             const uint8_t *next = src + sstride;
             for (size_t i = 0; i < sstride; i++)
@@ -1048,10 +1049,11 @@ static void audio_cb(const int16_t *s, int frames, void *user)
 
 - (void)previewChanged:(id)sender
 {
-    _previewOn = _previewCheck.state == NSControlStateValueOn;
-    [NSUserDefaults.standardUserDefaults setBool:_previewOn forKey:@"preview"];
-    _preview.message.hidden = _previewOn;
-    if (!_previewOn) {
+    int on = _previewCheck.state == NSControlStateValueOn;
+    __atomic_store_n(&_previewOn, on, __ATOMIC_RELAXED);
+    [NSUserDefaults.standardUserDefaults setBool:on forKey:@"preview"];
+    _preview.message.hidden = on;
+    if (!on) {
         [_lastLock lock];
         if (_lastFrame)
             CVPixelBufferRelease(_lastFrame);
@@ -1184,8 +1186,9 @@ static void audio_cb(const int16_t *s, int frames, void *user)
 
 - (void)deinterlaceChanged:(id)sender
 {
-    _deinterlace = _deintCheck.state == NSControlStateValueOn;
-    [NSUserDefaults.standardUserDefaults setBool:_deinterlace forKey:@"deinterlace"];
+    int on = _deintCheck.state == NSControlStateValueOn;
+    __atomic_store_n(&_deinterlace, on, __ATOMIC_RELAXED);
+    [NSUserDefaults.standardUserDefaults setBool:on forKey:@"deinterlace"];
 }
 
 /* the quality steps are bitrates for MPEG-2 and x264 constant-quality levels or bitrates for H.264 */
@@ -1238,7 +1241,7 @@ static const int kMpegKbps[] = { 6000, 8000, 9500 };
 - (void)monitorChanged:(id)sender
 {
     BOOL on = _monitorCheck.state == NSControlStateValueOn;
-    g_monitor = on;
+    __atomic_store_n(&g_monitor, on, __ATOMIC_RELAXED);
     if (@available(macOS 10.15, *))
         ((AVAudioEngine *)_engine).mainMixerNode.outputVolume = on ? 1 : 0;
     [NSUserDefaults.standardUserDefaults setBool:on forKey:@"monitor"];
@@ -1500,7 +1503,8 @@ static OSStatus output_unit_render(void *ref, AudioUnitRenderActionFlags *flags,
                                    UInt32 bus, UInt32 n, AudioBufferList *abl)
 {
     (void)ref, (void)ts, (void)bus;
-    if (!ring_render(abl->mBuffers[0].mData, abl->mBuffers[1].mData, n, g_monitor ? 1.0f : 0.0f))
+    int mon = __atomic_load_n(&g_monitor, __ATOMIC_RELAXED);
+    if (!ring_render(abl->mBuffers[0].mData, abl->mBuffers[1].mData, n, mon ? 1.0f : 0.0f))
         *flags |= kAudioUnitRenderAction_OutputIsSilence;
     return noErr;
 }

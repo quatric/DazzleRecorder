@@ -136,6 +136,8 @@ static void asset_url(const upd_t *u, char *out, size_t n)
 
 static void say(char *err, int errlen, const char *fmt, ...)
 {
+    if (!err || errlen <= 0)
+        return;
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(err, (size_t)errlen, fmt, ap);
@@ -280,6 +282,11 @@ int upd_run(const char *cmd)
 /* s single-quoted for sh */
 static char *shq(char *dst, size_t n, const char *s)
 {
+    if (n < 3) {
+        if (n)
+            dst[0] = 0;
+        return dst;
+    }
     size_t o = 0;
     dst[o++] = '\'';
     for (; *s && o + 5 < n; s++) {

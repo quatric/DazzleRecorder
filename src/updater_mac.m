@@ -77,5 +77,7 @@ static const char *g_app;
 void upd_mac_start(const char *app)
 {
     g_app = app;
-    [NSThread detachNewThreadSelector:@selector(check:) toTarget:[[UpdaterUI alloc] init] withObject:nil];
+    UpdaterUI *ui = [[UpdaterUI alloc] init];
+    [NSThread detachNewThreadSelector:@selector(check:) toTarget:ui withObject:nil];
+    [ui release];
 }

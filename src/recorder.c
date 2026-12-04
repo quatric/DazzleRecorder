@@ -227,10 +227,17 @@ static int spawn_ffmpeg(recorder_t *r, const char *ffmpeg, const char **argv, ch
     SetHandleInformation(r->vfd, HANDLE_FLAG_INHERIT, 0);
     nul = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
 
-    static wchar_t cmd[32768];
+    wchar_t *cmd = malloc(32768 * sizeof(wchar_t));
+    if (!cmd) {
+        CloseHandle(vread);
+        if (nul != INVALID_HANDLE_VALUE)
+            CloseHandle(nul);
+        set_err(err, errlen, "out of memory");
+        return -1;
+    }
     cmd[0] = 0;
     for (int i = 0; argv[i]; i++)
-        append_arg(cmd, sizeof(cmd) / sizeof(cmd[0]), argv[i]);
+        append_arg(cmd, 32768, argv[i]);
     wchar_t wexe[MAX_PATH * 2];
     MultiByteToWideChar(CP_UTF8, 0, ffmpeg, -1, wexe, MAX_PATH * 2);
 
@@ -244,6 +251,7 @@ static int spawn_ffmpeg(recorder_t *r, const char *ffmpeg, const char **argv, ch
     PROCESS_INFORMATION pi;
     BOOL ok = CreateProcessW(wexe, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
     DWORD e = GetLastError();
+    free(cmd);
     CloseHandle(vread);
     if (nul != INVALID_HANDLE_VALUE)
         CloseHandle(nul);

@@ -43,8 +43,8 @@ static int contains_nocase(const char *hay, const char *needle)
 
 static volatile int g_line_in;
 
-void sa_set_line_in(int on) { g_line_in = on ? 1 : 0; }
-int sa_line_in(void) { return g_line_in; }
+void sa_set_line_in(int on) { __atomic_store_n(&g_line_in, on ? 1 : 0, __ATOMIC_RELAXED); }
+int sa_line_in(void) { return __atomic_load_n(&g_line_in, __ATOMIC_RELAXED); }
 
 int sa_box_name(const char *name)
 {

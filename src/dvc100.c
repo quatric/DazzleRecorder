@@ -1492,7 +1492,7 @@ void dvc100_asm_packet(dvc100_assembler_t *a, const uint8_t *p, size_t len)
 static void *event_thread(void *arg)
 {
     dvc100_t *dev = arg;
-    while (!dev->thread_quit) {
+    while (!__atomic_load_n(&dev->thread_quit, __ATOMIC_ACQUIRE)) {
         struct timeval tv = { 0, 100000 };
         libusb_handle_events_timeout_completed(dev->ctx, &tv, NULL);
     }
@@ -1513,7 +1513,7 @@ static void LIBUSB_CALL iso_cb(struct libusb_transfer *xfer)
     } else if (xfer->status != LIBUSB_TRANSFER_CANCELLED) {
         dbg(1, "iso transfer on ep 0x%02x: status %d", s->ep, xfer->status);
     }
-    if (s->running && xfer->status != LIBUSB_TRANSFER_NO_DEVICE &&
+    if (__atomic_load_n(&s->running, __ATOMIC_ACQUIRE) && xfer->status != LIBUSB_TRANSFER_NO_DEVICE &&
         libusb_submit_transfer(xfer) == 0)
         return;
     __atomic_sub_fetch(&s->active, 1, __ATOMIC_SEQ_CST);
@@ -1521,9 +1521,9 @@ static void LIBUSB_CALL iso_cb(struct libusb_transfer *xfer)
 
 static void stream_stop(dvc100_t *dev, iso_stream_t *s)
 {
-    if (!s->running && !s->active)
+    if (!__atomic_load_n(&s->running, __ATOMIC_ACQUIRE) && !__atomic_load_n(&s->active, __ATOMIC_SEQ_CST))
         return;
-    s->running = 0;
+    __atomic_store_n(&s->running, 0, __ATOMIC_RELEASE);
     for (int i = 0; i < NUM_XFERS; i++)
         if (s->xfers[i])
             libusb_cancel_transfer(s->xfers[i]);
@@ -1537,10 +1537,11 @@ static void stream_stop(dvc100_t *dev, iso_stream_t *s)
         s->xfers[i] = NULL;
         s->bufs[i] = NULL;
     }
-    s->active = 0;
+    __atomic_store_n(&s->active, 0, __ATOMIC_SEQ_CST);
     libusb_set_interface_alt_setting(dev->h, s->iface, 0);
-    if (!dev->video.running && !dev->audio.running && dev->thread_started) {
-        dev->thread_quit = 1;
+    if (!__atomic_load_n(&dev->video.running, __ATOMIC_ACQUIRE) &&
+        !__atomic_load_n(&dev->audio.running, __ATOMIC_ACQUIRE) && dev->thread_started) {
+        __atomic_store_n(&dev->thread_quit, 1, __ATOMIC_RELEASE);
         pthread_join(dev->thread, NULL);
         dev->thread_started = 0;
     }
@@ -1552,12 +1553,12 @@ static int stream_start(dvc100_t *dev, iso_stream_t *s, int alt, int psize, int 
     if (r)
         return r;
     if (!dev->thread_started) {
-        dev->thread_quit = 0;
+        __atomic_store_n(&dev->thread_quit, 0, __ATOMIC_RELEASE);
         if (pthread_create(&dev->thread, NULL, event_thread, dev))
             return DVC100_ERR_NO_MEMORY;
         dev->thread_started = 1;
     }
-    s->running = 1;
+    __atomic_store_n(&s->running, 1, __ATOMIC_RELEASE);
     for (int i = 0; i < NUM_XFERS; i++) {
         s->xfers[i] = libusb_alloc_transfer(npkts);
         s->bufs[i] = malloc((size_t)psize * npkts);

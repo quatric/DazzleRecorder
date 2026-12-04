@@ -26,7 +26,7 @@ static int sa_parse(const char *text)
         return 0;
     char *end;
     double v = strtod(buf, &end);
-    if (end == buf || v < 0)
+    if (end == buf || v < 0 || v != v || v - v != 0)
         return -1;
     double minutes;
     if (*end == ':') { /* h:mm */
@@ -34,7 +34,7 @@ static int sa_parse(const char *text)
         long m = strtol(end + 1, &end2, 10);
         if (end2 == end + 1 || m < 0 || m > 59 || *end2)
             return -1;
-        minutes = (long)v * 60.0 + (double)m;
+        minutes = (v > SA_MAX ? SA_MAX : (double)(long)v) * 60.0 + (double)m;
     } else {
         const char *rest = end;
         while (*rest >= 'a' && *rest <= 'z')

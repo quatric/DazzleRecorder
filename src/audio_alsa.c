@@ -101,7 +101,7 @@ static void *capture_thread(void *arg)
 {
     sa_input_t *in = arg;
     int16_t buf[480 * 2]; /* 10 ms */
-    while (!in->quit) {
+    while (!__atomic_load_n(&in->quit, __ATOMIC_ACQUIRE)) {
         long n = A.readi(in->pcm, buf, 480);
         if (n < 0) {
             if (A.recover(in->pcm, (int)n, 1) < 0)
@@ -156,7 +156,7 @@ void sa_input_stop(sa_input_t *in)
 {
     if (!in)
         return;
-    in->quit = 1;
+    __atomic_store_n(&in->quit, 1, __ATOMIC_RELEASE);
     pthread_join(in->thread, NULL);
     A.close(in->pcm);
     free(in);
@@ -174,7 +174,7 @@ static void *playback_thread(void *arg)
 {
     sa_output_t *out = arg;
     int16_t buf[480 * 2];
-    while (!out->quit) {
+    while (!__atomic_load_n(&out->quit, __ATOMIC_ACQUIRE)) {
         out->cb(buf, 480, out->user);
         long n = A.writei(out->pcm, buf, 480);
         if (n < 0 && A.recover(out->pcm, (int)n, 1) < 0)
@@ -207,7 +207,7 @@ void sa_output_stop(sa_output_t *out)
 {
     if (!out)
         return;
-    out->quit = 1;
+    __atomic_store_n(&out->quit, 1, __ATOMIC_RELEASE);
     pthread_join(out->thread, NULL);
     A.close(out->pcm);
     free(out);

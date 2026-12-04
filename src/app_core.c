@@ -117,14 +117,15 @@ static void frame_cb(const dvc100_frame_t *f, void *user)
     }
     pthread_mutex_unlock(&a->rec_lock);
 
-    if (!a->preview)
+    if (!__atomic_load_n(&a->preview, __ATOMIC_RELAXED))
         return;
     const size_t stride = (size_t)f->width * 2;
-    if (a->yuyv) {
+    const int deint = __atomic_load_n(&a->deinterlace, __ATOMIC_RELAXED);
+    if (__atomic_load_n(&a->yuyv, __ATOMIC_ACQUIRE)) {
         uint8_t *d = (uint8_t *)a->spare;
         for (int y = 0; y < f->height; y++, d += stride) {
             const uint8_t *s = f->data + (size_t)y * stride;
-            if (a->deinterlace && y + 1 < f->height) {
+            if (deint && y + 1 < f->height) {
                 for (size_t i = 0; i < stride; i++)
                     d[i] = (uint8_t)((s[i] + s[i + stride] + 1) >> 1);
             } else {
@@ -134,7 +135,7 @@ static void frame_cb(const dvc100_frame_t *f, void *user)
     } else
     for (int y = 0; y < f->height; y++) {
         const uint8_t *s = f->data + (size_t)y * stride;
-        if (a->deinterlace && y + 1 < f->height) {
+        if (deint && y + 1 < f->height) {
             /* preview only: line blend, cheap and removes combing on motion */
             const uint8_t *n = s + stride;
             for (size_t i = 0; i < stride; i++)
@@ -179,7 +180,7 @@ int app_get_frame(app_t *a, uint32_t *buf, uint64_t *seq)
 void app_set_preview_yuyv(app_t *a, int on)
 {
     pthread_mutex_lock(&a->frame_lock);
-    a->yuyv = on;
+    __atomic_store_n(&a->yuyv, on, __ATOMIC_RELEASE);
     memset(a->rgb, on ? 0x80 : 0, (size_t)a->w * a->h * 4); /* grey in YUYV, black in RGB */
     a->seq++;
     pthread_mutex_unlock(&a->frame_lock);
@@ -215,7 +216,8 @@ static void audio_cb(const int16_t *s, int frames, void *user)
 static void output_cb(int16_t *out, int frames, void *user)
 {
     app_t *a = user;
-    monitor_ring_read(&a->ring, (uint32_t)a->audio_rate * 100 / 1000, out, NULL, NULL, frames, a->monitor ? 1.0f : 0.0f);
+    int mon = __atomic_load_n(&a->monitor, __ATOMIC_RELAXED);
+    monitor_ring_read(&a->ring, (uint32_t)a->audio_rate * 100 / 1000, out, NULL, NULL, frames, mon ? 1.0f : 0.0f);
 }
 
 void app_peaks(app_t *a, double db[2])
@@ -228,7 +230,7 @@ void app_peaks(app_t *a, double db[2])
     }
 }
 
-void app_set_monitor(app_t *a, int on) { a->monitor = on; }
+void app_set_monitor(app_t *a, int on) { __atomic_store_n(&a->monitor, on, __ATOMIC_RELAXED); }
 const char *app_audio_problem(app_t *a) { return a->audio_problem[0] ? a->audio_problem : NULL; }
 
 /* (Re)starts the audio input from the box or, if selected, the computer's Line In. */
@@ -383,7 +385,7 @@ void app_set_picture(app_t *a, int i, int v)
     }
 }
 int app_get_picture(app_t *a, int i) { return i < 0 || i > 4 ? 0 : a->pic[i]; }
-void app_set_deinterlace(app_t *a, int on) { a->deinterlace = on; }
+void app_set_deinterlace(app_t *a, int on) { __atomic_store_n(&a->deinterlace, on, __ATOMIC_RELAXED); }
 
 /* ---- line 21 and closed captions ---- */
 
@@ -439,8 +441,8 @@ int app_caption_read(app_t *a, uint64_t *cursor, char *line, int len)
     pthread_mutex_unlock(&a->cc_log_lock);
     return got;
 }
-void app_set_preview(app_t *a, int on) { a->preview = on != 0; }
-int app_preview(app_t *a) { return a->preview; }
+void app_set_preview(app_t *a, int on) { __atomic_store_n(&a->preview, on != 0, __ATOMIC_RELAXED); }
+int app_preview(app_t *a) { return __atomic_load_n(&a->preview, __ATOMIC_RELAXED); }
 void app_set_widescreen(app_t *a, int on) { a->widescreen = on; }
 
 /* ---- files ---- */
