@@ -3,9 +3,9 @@
  * (silver Dazzle DVC170, USB 2304:021e). The protocol follows the Linux go7007 driver
  * (drivers/media/usb/go7007/go7007-usb.c, EZ-USB boards without the EZ-USB I2C adapter).
  *
- * Done and checked on hardware: open, boot, HPI register access.
- * Not done yet: the encoder firmware image (go7007_construct_fw_image in Linux), the video
- * decoder setup, and turning the bulk stream into frames. See docs/GO7007.md.
+ * Checked on hardware: open, boot, the I2C bus and the SAA7115 at 0x21. Written from the Linux
+ * driver but not yet run on a real device: the decoder setup, the encoder start (firmware built
+ * by go7007_fw.c) and the MJPEG stream parser. See docs/GO7007.md.
  */
 #ifndef GO7007_H
 #define GO7007_H
@@ -35,5 +35,16 @@ int go7007_i2c_write(go7007_t *g, uint8_t addr, uint8_t reg, uint8_t val);
 /* Video (endpoint 0x86) and audio (0x88) bulk data; returns a libusb error or 0. */
 int go7007_read_video(go7007_t *g, uint8_t *buf, int len, int *got, unsigned timeout_ms);
 int go7007_read_audio(go7007_t *g, uint8_t *buf, int len, int *got, unsigned timeout_ms);
+
+/* Program the SAA7115 (7-bit I2C 0x21) for NTSC composite, 720x480, 48 kHz audio clock. */
+int go7007_init_decoder(go7007_t *g);
+
+/* Build the 720x480 NTSC MJPEG encode firmware from the template (go7007tv.bin from linux-firmware)
+ * and send it. The encoder then streams on endpoint 0x86 until go7007_boot() resets it. */
+int go7007_start(go7007_t *g, const uint8_t *tmpl, size_t tmpl_len);
+
+/* Feed bytes read from endpoint 0x86; fn gets each complete JPEG frame. */
+typedef void (*go7007_frame_fn)(void *ctx, const uint8_t *jpeg, size_t len);
+void go7007_feed(go7007_t *g, const uint8_t *buf, size_t len, go7007_frame_fn fn, void *ctx);
 
 #endif

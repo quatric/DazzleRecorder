@@ -1,4 +1,5 @@
 #include "go7007.h"
+#include "go7007_saa7115.h"
 
 #include <libusb.h>
 #include <stdio.h>
@@ -28,10 +29,21 @@
 
 #define CTRL_TIMEOUT_MS 500
 
+#define SAA7115_ADDR 0x21
+
+/* video stream parser states (go7007_parse_video_stream) */
+enum { ST_DATA, ST_00, ST_00_00, ST_00_00_01, ST_FF, ST_VBI_LEN_A, ST_VBI_LEN_B, ST_UNPARSED };
+
 struct go7007 {
     libusb_context *ctx;
     libusb_device_handle *h;
+    int state, skip;
+    uint8_t *frame;
+    size_t flen, fcap;
+    int started; /* a JPEG start marker has been seen */
 };
+
+int go7007_build_mjpeg_ntsc(const uint8_t *tmpl, size_t tmpl_len, uint8_t **fw, int *fwlen); /* go7007_fw.c */
 
 static void msleep(int ms) { usleep((useconds_t)ms * 1000); }
 
@@ -174,6 +186,180 @@ int go7007_read_audio(go7007_t *g, uint8_t *buf, int len, int *got, unsigned tim
     return libusb_bulk_transfer(g->h, EP_AUDIO_IN, buf, len, got, timeout_ms);
 }
 
+static int dw(go7007_t *g, uint8_t reg, uint8_t val) { return go7007_i2c_write(g, SAA7115_ADDR, reg, val); }
+
+static int dr(go7007_t *g, uint8_t reg, uint8_t *val) { return go7007_i2c_read(g, SAA7115_ADDR, reg, val); }
+
+/* The SAA7115 has no registers at 0x20-0x2f, 0x65 and 0xfc-0xfe: tables skip them, as Linux does. */
+static int writeregs(go7007_t *g, const uint8_t *t)
+{
+    for (; t[0]; t += 2) {
+        int reg = t[0];
+        if (!((reg < 0x20 || reg > 0x2f) && reg != 0x65 && (reg < 0xfc || reg > 0xfe)))
+            continue;
+        int r = dw(g, (uint8_t)reg, t[1]);
+        if (r)
+            return r;
+    }
+    return 0;
+}
+
+static int rmw(go7007_t *g, uint8_t reg, uint8_t mask, uint8_t set)
+{
+    uint8_t v;
+    int r = dr(g, reg, &v);
+    return r ? r : dw(g, reg, (uint8_t)((v & mask) | set));
+}
+
+int go7007_init_decoder(go7007_t *g)
+{
+    int r;
+    if ((r = writeregs(g, saa7115_init_auto_input)) || (r = writeregs(g, saa7115_init_misc)) ||
+        (r = writeregs(g, saa7115_cfg_60hz_video)))
+        return r;
+    /* saa711x_set_size(720, 480) on the 60 Hz standard: no scaling, output window 720 x (240 + 8) */
+    static const uint8_t size720x480[] = {
+        0xcc, 0xd0, 0xcd, 0x02, 0xce, 0xf8, 0xcf, 0x00, /* output window */
+        0xd0, 0x01, 0xd8, 0x00, 0xd9, 0x04, 0xdc, 0x00, 0xdd, 0x02, /* horizontal scaling 1:1 */
+        0xd5, 0x40, 0xd6, 0x40, 0xe0, 0x00, 0xe1, 0x04, 0xe2, 0x00, 0xe3, 0x04, /* vertical 1:1 */
+        0, 0};
+    if ((r = writeregs(g, size720x480)) || (r = writeregs(g, saa7115_cfg_reset_scaler)) || (r = rmw(g, 0x80, 0xff, 0x20)))
+        return r;
+    /* audio clock for 48 kHz at 59.94 Hz with a 32.11 MHz crystal (saa711x_s_clock_freq) */
+    uint32_t acpf = (25600u * 48000u) / 5994u, acni = (uint32_t)(((uint64_t)48000 << 31) / 32110000u);
+    uint8_t aud[] = {0x38, 0x03, 0x39, 0x10, 0x3a, 0x00, 0x30, acpf & 0xff, 0x31, (acpf >> 8) & 0xff,
+                     0x32, (acpf >> 16) & 3, 0x34, acni & 0xff, 0x35, (acni >> 8) & 0xff, 0x36, (acni >> 16) & 0x3f,
+                     0, 0};
+    if ((r = writeregs(g, aud)))
+        return r;
+    /* composite input 0, I-port on, IDQ default polarity (saa711x_s_routing), then enable output */
+    if ((r = rmw(g, 0x02, 0xf0, 0)) || (r = rmw(g, 0x09, 0x7f, 0)) || (r = rmw(g, 0x83, 0xfe, 1)) || (r = dw(g, 0x85, 0x20)))
+        return r;
+    return dw(g, 0x87, 0x01);
+}
+
+int go7007_start(go7007_t *g, const uint8_t *tmpl, size_t tmpl_len)
+{
+    uint8_t *fw;
+    int fl, n = 0, v, d, r;
+    if (go7007_build_mjpeg_ntsc(tmpl, tmpl_len, &fw, &fl) < 0)
+        return LIBUSB_ERROR_INVALID_PARAM;
+    r = libusb_bulk_transfer(g->h, EP_FW_OUT, fw, fl, &n, 2000);
+    free(fw);
+    if (r < 0)
+        return r;
+    g->state = ST_DATA;
+    g->flen = 0;
+    g->started = 0;
+    return read_interrupt(g, &v, &d, 5000);
+}
+
+static void put(go7007_t *g, uint8_t b)
+{
+    if (!g->started)
+        return;
+    if (g->flen == g->fcap) {
+        size_t nc = g->fcap ? g->fcap * 2 : 1 << 16;
+        uint8_t *nf = realloc(g->frame, nc);
+        if (!nf)
+            return;
+        g->frame = nf;
+        g->fcap = nc;
+    }
+    g->frame[g->flen++] = b;
+}
+
+/* Same state machine as go7007_parse_video_stream for MJPEG: the encoder escapes 00 and FF runs and
+ * adds its own 00 00 01 xx chunks (timestamp F5, VBI F6), and a frame ends where the next FF D8 starts. */
+void go7007_feed(go7007_t *g, const uint8_t *buf, size_t len, go7007_frame_fn fn, void *ctx)
+{
+    for (size_t i = 0; i < len; i++) {
+        uint8_t c = buf[i];
+        switch (g->state) {
+        case ST_DATA:
+            if (c == 0x00)
+                g->state = ST_00;
+            else if (c == 0xff)
+                g->state = ST_FF;
+            else
+                put(g, c);
+            break;
+        case ST_00:
+            if (c == 0x00) {
+                g->state = ST_00_00;
+            } else if (c == 0xff) {
+                put(g, 0);
+                g->state = ST_FF;
+            } else {
+                put(g, 0);
+                put(g, c);
+                g->state = ST_DATA;
+            }
+            break;
+        case ST_00_00:
+            if (c == 0x00) {
+                put(g, 0);
+            } else if (c == 0x01) {
+                g->state = ST_00_00_01;
+            } else if (c == 0xff) {
+                put(g, 0);
+                put(g, 0);
+                g->state = ST_FF;
+            } else {
+                put(g, 0);
+                put(g, 0);
+                put(g, c);
+                g->state = ST_DATA;
+            }
+            break;
+        case ST_00_00_01:
+            if (c == 0xf5) { /* timestamp: 12 bytes to skip */
+                g->skip = 12;
+                g->state = ST_UNPARSED;
+            } else if (c == 0xf6) { /* VBI: 2-byte length, then that many bytes */
+                g->state = ST_VBI_LEN_A;
+            } else if (c == 0xff) {
+                put(g, 0), put(g, 0), put(g, 1);
+                g->state = ST_FF;
+            } else { /* includes F8 (motion map), which is never enabled here */
+                put(g, 0), put(g, 0), put(g, 1), put(g, c);
+                g->state = ST_DATA;
+            }
+            break;
+        case ST_FF:
+            if (c == 0x00) {
+                put(g, 0xff);
+                g->state = ST_00;
+            } else if (c == 0xff) {
+                put(g, 0xff);
+            } else {
+                if (c == 0xd8) { /* start of a new JPEG: the previous frame is complete */
+                    if (g->started && g->flen && fn)
+                        fn(ctx, g->frame, g->flen);
+                    g->flen = 0;
+                    g->started = 1;
+                }
+                put(g, 0xff);
+                put(g, c);
+                g->state = ST_DATA;
+            }
+            break;
+        case ST_VBI_LEN_A:
+            g->skip = c << 8;
+            g->state = ST_VBI_LEN_B;
+            break;
+        case ST_VBI_LEN_B:
+            g->skip |= c;
+            g->state = g->skip > 0 ? ST_UNPARSED : ST_DATA;
+            break;
+        case ST_UNPARSED:
+            if (--g->skip == 0)
+                g->state = ST_DATA;
+            break;
+        }
+    }
+}
+
 int go7007_open(go7007_t **out, uint16_t vid, uint16_t pid)
 {
     go7007_t *g = calloc(1, sizeof *g);
@@ -206,5 +392,9 @@ void go7007_close(go7007_t *g)
     libusb_release_interface(g->h, 0);
     libusb_close(g->h);
     libusb_exit(g->ctx);
+    free(g->frame);
     free(g);
 }
+
+/* for tests/test_go7007.c: a parser without a device */
+go7007_t *go7007_test_new(void) { return calloc(1, sizeof(struct go7007)); }

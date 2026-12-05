@@ -46,10 +46,19 @@ $(LIBUSB): $(LUSRC) $(V)/config/macos/config.h | $(BUILD)
 $(BUILD)/dvc100.o: src/dvc100.c src/dvc100.h src/sysaudio.h src/em2828x_tables.h | $(BUILD)
 	$(CC) $(CFLAGS) -I$(V) -c $< -o $@
 
-$(BUILD)/go7007.o: src/go7007.c src/go7007.h | $(BUILD)
+$(BUILD)/go7007.o: src/go7007.c src/go7007.h src/go7007_saa7115.h | $(BUILD)
 	$(CC) $(CFLAGS) -I$(V) -c $< -o $@
 
-$(BUILD)/go7007-probe: src/go7007_probe.c $(BUILD)/go7007.o $(LIBUSB)
+$(BUILD)/go7007_fw.o: src/go7007_fw.c src/go7007_priv.h | $(BUILD)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/go7007-probe: src/go7007_probe.c $(BUILD)/go7007.o $(BUILD)/go7007_fw.o $(LIBUSB)
+	$(CC) $(CFLAGS) -I$(V) $^ $(SYSLIBS) -o $@
+
+$(BUILD)/go7007-capture: src/go7007_capture.c $(BUILD)/go7007.o $(BUILD)/go7007_fw.o $(LIBUSB)
+	$(CC) $(CFLAGS) -I$(V) $^ $(SYSLIBS) -o $@
+
+$(BUILD)/test_go7007: tests/test_go7007.c $(BUILD)/go7007.o $(BUILD)/go7007_fw.o $(LIBUSB)
 	$(CC) $(CFLAGS) -I$(V) $^ $(SYSLIBS) -o $@
 
 $(BUILD)/sysaudio.o: src/sysaudio.c src/sysaudio.h | $(BUILD)
@@ -105,10 +114,11 @@ $(BUILD)/test_cc608: tests/test_cc608.c src/cc608.c | $(BUILD)
 $(BUILD)/test_updater: tests/test_updater.c src/updater.c | $(BUILD)
 	$(CC) $(CFLAGS) $^ -o $@
 
-test: $(BUILD)/test_assembler $(BUILD)/test_cc608 $(BUILD)/test_updater
+test: $(BUILD)/test_assembler $(BUILD)/test_cc608 $(BUILD)/test_updater $(BUILD)/test_go7007
 	$(BUILD)/test_assembler
 	$(BUILD)/test_cc608
 	$(BUILD)/test_updater
+	$(BUILD)/test_go7007
 
 install: all
 	install -d $(PREFIX)/bin
