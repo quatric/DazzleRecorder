@@ -486,7 +486,7 @@ static volatile int g_peak[2];
     NSPopUpButton *_inputPopup, *_formatPopup, *_qualityPopup, *_audioPopup;
     NSComboBox *_stopAfterPopup;
     int _stopAfterMin; /* minutes, 0 = no limit */
-    NSButton *_deintCheck, *_wideCheck, *_previewCheck, *_monitorCheck, *_recordButton, *_folderButton;
+    NSButton *_deintCheck, *_palCheck, *_wideCheck, *_previewCheck, *_monitorCheck, *_recordButton, *_folderButton;
     Box *_bar;
     NSTextField *_timeLabel, *_statusLabel;
     NSLevelIndicator *_meterL, *_meterR;
@@ -636,6 +636,8 @@ static void audio_cb(const int16_t *s, int frames, void *user)
     dvc100_input_t input = [ud integerForKey:@"input"] == 1 ? DVC100_INPUT_SVIDEO : DVC100_INPUT_COMPOSITE;
 
     dvc100_norm_t norm = DVC100_NORM_AUTO;
+    if ([ud objectForKey:@"standard"]) /* set by the PAL checkbox; auto-detection can mistake PAL for NTSC */
+        norm = [ud boolForKey:@"standard"] ? DVC100_NORM_PAL : DVC100_NORM_NTSC;
     for (NSString *a in NSProcessInfo.processInfo.arguments) {
         if ([a isEqualToString:@"--svideo"]) input = DVC100_INPUT_SVIDEO;
         if ([a isEqualToString:@"--pal"]) norm = DVC100_NORM_PAL;
@@ -759,6 +761,10 @@ static void audio_cb(const int16_t *s, int frames, void *user)
     _deintCheck.state = _deinterlace ? NSControlStateValueOn : NSControlStateValueOff;
     _deintCheck.toolTip = @"Preview and recording. Off records interlaced MPEG-2, as on a DVD.";
 
+    _palCheck = make_button(@"PAL", self, @selector(palChanged:), YES);
+    _palCheck.state = _pal ? NSControlStateValueOn : NSControlStateValueOff;
+    _palCheck.toolTip = @"625-line 50 Hz source (720×576). Off is NTSC (720×480). Restarts the app.";
+
     _wideCheck = make_button(@"Widescreen", self, @selector(widescreenChanged:), YES);
     _wideCheck.state = _widescreen ? NSControlStateValueOn : NSControlStateValueOff;
     _wideCheck.toolTip = @"Stretch the picture to 16:9 in the preview, snapshots and recordings.";
@@ -858,7 +864,7 @@ static void audio_cb(const int16_t *s, int frames, void *user)
     [rowA setGap:16 afterView:_audioPopup];
     [rowA setGap:16 afterView:_stopAfterPopup];
 
-    Box *rowOpt = stack(@[ _deintCheck, _wideCheck, _previewCheck ]);
+    Box *rowOpt = stack(@[ _deintCheck, _palCheck, _wideCheck, _previewCheck ]);
     rowOpt.spacing = 16;
 
     Box *row2 = stack(@[ _recordButton, _timeLabel, meters, _monitorCheck, _statusLabel ]);
@@ -1037,6 +1043,16 @@ static void audio_cb(const int16_t *s, int frames, void *user)
      * preview letterboxes (a required one pushed the controls under the Dock) */
     _aspectConstraint.priority = 700;
     set_active(_aspectConstraint, YES);
+}
+
+- (void)palChanged:(id)sender
+{
+    [NSUserDefaults.standardUserDefaults setBool:_palCheck.state == NSControlStateValueOn forKey:@"standard"];
+    [NSUserDefaults.standardUserDefaults synchronize];
+    /* the capture window is set up once at start, so restart to apply the new standard */
+    [NSTask launchedTaskWithLaunchPath:@"/bin/sh"
+                             arguments:@[ @"-c", @"sleep 1; open -n \"$0\"", NSBundle.mainBundle.bundlePath ]];
+    [NSApp terminate:nil];
 }
 
 - (void)widescreenChanged:(id)sender
@@ -1370,7 +1386,7 @@ static const int kMpegKbps[] = { 6000, 8000, 9500 };
 
     [_bar refit];
     set_symbol(_recordButton, @"stop.circle.fill", nil);
-    _deintCheck.enabled = _wideCheck.enabled = _formatPopup.enabled = _qualityPopup.enabled = _folderButton.enabled =
+    _deintCheck.enabled = _palCheck.enabled = _wideCheck.enabled = _formatPopup.enabled = _qualityPopup.enabled = _folderButton.enabled =
         _audioPopup.enabled = NO;
     _preview.badge.hidden = NO;
     [self setStatus:[NSString stringWithFormat:@"Recording %@ %@ to %@", o.deinterlace ? @"deinterlaced" : @"interlaced",
@@ -1398,7 +1414,7 @@ static const int kMpegKbps[] = { 6000, 8000, 9500 };
             self->_recordButton.title = @"Record";
             [self->_bar refit];
             set_symbol(self->_recordButton, @"record.circle", nil);
-            self->_deintCheck.enabled = self->_wideCheck.enabled = self->_formatPopup.enabled =
+            self->_deintCheck.enabled = self->_palCheck.enabled = self->_wideCheck.enabled = self->_formatPopup.enabled =
                 self->_qualityPopup.enabled = self->_folderButton.enabled = self->_audioPopup.enabled = YES;
             self->_preview.badge.hidden = YES;
             if (r == 0) {
