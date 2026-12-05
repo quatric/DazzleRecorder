@@ -630,7 +630,10 @@ recorder_t *rec_open(const char *path, const recorder_opts_t *opts, char *err, i
             A("-vf"); A("setfield=tff,scale=interl=1,format=yuv420p");
             A("-flags"); A("+ilme+ildct");
         }
-        A("-c:v"); A("libx264"); A("-preset"); A("veryfast");
+        /* SD video is cheap to encode, so spend the CPU on quality: veryfast looked blocky at a given bitrate.
+         * DVC100_X264_PRESET overrides it for a slow machine (e.g. "veryfast"). */
+        const char *preset = getenv("DVC100_X264_PRESET");
+        A("-c:v"); A("libx264"); A("-preset"); A(preset && *preset ? preset : "medium");
         if (r->o.h264_kbps > 0) {
             /* a target bitrate: average it, with a peak of twice that and a two-second buffer */
             snprintf(h264k, sizeof(h264k), "%dk", r->o.h264_kbps);
