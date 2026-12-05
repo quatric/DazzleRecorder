@@ -46,6 +46,12 @@ $(LIBUSB): $(LUSRC) $(V)/config/macos/config.h | $(BUILD)
 $(BUILD)/dvc100.o: src/dvc100.c src/dvc100.h src/sysaudio.h src/em2828x_tables.h | $(BUILD)
 	$(CC) $(CFLAGS) -I$(V) -c $< -o $@
 
+$(BUILD)/go7007.o: src/go7007.c src/go7007.h | $(BUILD)
+	$(CC) $(CFLAGS) -I$(V) -c $< -o $@
+
+$(BUILD)/go7007-probe: src/go7007_probe.c $(BUILD)/go7007.o $(LIBUSB)
+	$(CC) $(CFLAGS) -I$(V) $^ $(SYSLIBS) -o $@
+
 $(BUILD)/sysaudio.o: src/sysaudio.c src/sysaudio.h | $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
 
