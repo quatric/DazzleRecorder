@@ -41,15 +41,21 @@ int main(int argc, char **argv)
         return 1;
     }
     puts("booted");
-    /* 7-bit addresses of SAA7113 (0x25, 0x24), SAA7115 (0x25, 0x24, 0x20 on the Matrix II) and TW9903/5 (0x44, 0x45) */
-    static const uint8_t cand[] = {0x20, 0x21, 0x24, 0x25, 0x44, 0x45};
-    for (size_t i = 0; i < sizeof cand; i++) {
+    uint16_t gp[3] = {0xffff, 0xffff, 0xffff};
+    for (int k = 0; k < 3; k++)
+        go7007_read_addr(g, (uint16_t)(0x3c80 + k), &gp[k]);
+    printf("gpio 0x3c80 = %04x, 0x3c81 = %04x, 0x3c82 = %04x\n", gp[0], gp[1], gp[2]);
+    /* The bus read has no NACK flag: an empty address reads 0xff, so only other values mean a device. */
+    for (int a = 0x08; a < 0x78; a++) {
         uint8_t v;
-        if (go7007_i2c_read(g, cand[i], 0x00, &v) == 0)
-            printf("i2c 0x%02x responds, reg 0x00 = 0x%02x\n", cand[i], v);
-        else
-            printf("i2c 0x%02x: no answer\n", cand[i]);
+        if (go7007_i2c_read(g, (uint8_t)a, 0x00, &v) || v == 0xff)
+            continue;
+        printf("i2c 0x%02x: reg 0x00 = 0x%02x; regs 0x00-0x1f:", a, v);
+        for (int reg = 0; reg < 0x20; reg++)
+            printf(" %02x", go7007_i2c_read(g, (uint8_t)a, (uint8_t)reg, &v) ? 0xee : v);
+        putchar('\n');
     }
+    puts("scan done");
     go7007_close(g);
     return 0;
 }
