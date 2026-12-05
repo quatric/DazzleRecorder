@@ -1,6 +1,6 @@
 # DazzleRecorder
 
-A userspace capture driver and recorder for the Dazzle DVC100 (USB `2304:021a`, also the DVC90 `2304:0207`)
+A userspace capture driver and recorder for the Dazzle DVC100 (USB `2304:021a`, also the DVC90 `2304:0207` and the silver DVC170 `2304:021e`, untested)
 and the black Dazzle Video Capture USB (`1B80:E60A`, also sold as Roxio Video Capture USB), for
 macOS, Windows and Linux. It needs **no kernel extension, system extension or vendor driver**. It talks to the
 em28xx bridge through libusb.
