@@ -104,28 +104,46 @@ int go7007_read_addr(go7007_t *g, uint16_t addr, uint16_t *val)
     return LIBUSB_ERROR_TIMEOUT;
 }
 
+static void trace(const char *what, int r, int v, int d)
+{
+    if (getenv("GO7007_DEBUG"))
+        fprintf(stderr, "go7007 boot: %-22s %s value %04x data %04x\n", what, r < 0 ? libusb_strerror(r) : "ok", v, d);
+}
+
 int go7007_boot(go7007_t *g, const uint8_t *image, size_t len)
 {
-    int r, v, d, n = 0;
+    int r, v = 0, d = 0, n = 0;
     if (len < 16 || memcmp(image, "WISGO7007FW", 11))
         return LIBUSB_ERROR_INVALID_PARAM;
     /* interface reset (go7007_usb_interface_reset): reset, flush the EZ-USB buffers, reset again */
-    if ((r = write_interrupt(g, 1, 1)) < 0)
+    r = write_interrupt(g, 1, 1);
+    trace("reset interrupt #1", r, 0, 0);
+    if (r < 0)
         return r;
     msleep(100);
-    if (vendor(g, 0x10, 0, 0, NULL, 0, 0) < 0 || vendor(g, 0x10, 0, 0, NULL, 0, 0) < 0)
+    if (vendor(g, 0x10, 0, 0, NULL, 0, 0) < 0 || vendor(g, 0x10, 0, 0, NULL, 0, 0) < 0) {
+        trace("flush (request 0x10)", LIBUSB_ERROR_IO, 0, 0);
         return LIBUSB_ERROR_IO;
-    if ((r = write_interrupt(g, 1, 1)) < 0)
+    }
+    r = write_interrupt(g, 1, 1);
+    trace("reset interrupt #2", r, 0, 0);
+    if (r < 0)
         return r;
     msleep(100);
-    if ((r = read_interrupt(g, &v, &d, 5000)) < 0)
+    r = read_interrupt(g, &v, &d, 5000);
+    trace("wait for 0x55aa", r, v, d);
+    if (r < 0)
         return r;
     if (v != 0x55aa)
         return LIBUSB_ERROR_IO;
     /* the 16-byte header is not sent */
-    if ((r = libusb_bulk_transfer(g->h, EP_FW_OUT, (uint8_t *)image + 16, (int)(len - 16), &n, 2000)) < 0)
+    r = libusb_bulk_transfer(g->h, EP_FW_OUT, (uint8_t *)image + 16, (int)(len - 16), &n, 2000);
+    trace("send boot image", r, n, 0);
+    if (r < 0)
         return r;
-    if ((r = read_interrupt(g, &v, &d, 5000)) < 0)
+    r = read_interrupt(g, &v, &d, 5000);
+    trace("wait for 0x5a5a", r, v, d);
+    if (r < 0)
         return r;
     return v == 0x5a5a ? 0 : LIBUSB_ERROR_IO;
 }
@@ -251,7 +269,10 @@ int go7007_start(go7007_t *g, const uint8_t *tmpl, size_t tmpl_len)
     g->state = ST_DATA;
     g->flen = 0;
     g->started = 0;
-    return read_interrupt(g, &v, &d, 5000);
+    r = read_interrupt(g, &v, &d, 5000);
+    if (getenv("GO7007_DEBUG"))
+        fprintf(stderr, "go7007: interrupt after encode firmware: %s value %04x data %04x\n", r ? libusb_strerror(r) : "ok", v, d);
+    return r;
 }
 
 static void put(go7007_t *g, uint8_t b)

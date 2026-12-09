@@ -1,0 +1,321 @@
+/* go7007-diag: staged self-test for a silver Dazzle DVC170 (WIS GO7007SB). Every stage prints PASS / FAIL /
+ * SKIP, and the whole run is also written to a report file that can be sent back for analysis.
+ *
+ *   go7007-diag go7007fw.bin [go7007tv.bin] [seconds] [report.txt]
+ *
+ * Without go7007tv.bin the encoder stages are skipped. Run it ONCE per plug-in: after any run (even a failed
+ * one) unplug the device, wait a few seconds and plug it in again. Plug a video source into the composite
+ * input first (colour bars, a camera, a VCR with a tape playing) so that the signal stage means something. */
+#include "go7007.h"
+
+#include <libusb.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+static FILE *rep;
+
+static void say(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vprintf(fmt, ap);
+    va_end(ap);
+    fflush(stdout);
+    if (rep) {
+        va_start(ap, fmt);
+        vfprintf(rep, fmt, ap);
+        va_end(ap);
+        fflush(rep);
+    }
+}
+
+#define MAXSTAGE 16
+static const char *stage_name[MAXSTAGE], *stage_res[MAXSTAGE];
+static int nstage, nfail;
+
+static void result(const char *name, const char *res, const char *why)
+{
+    say("[%s] %s%s%s\n\n", res, name, why && *why ? ": " : "", why ? why : "");
+    if (nstage < MAXSTAGE) {
+        stage_name[nstage] = name;
+        stage_res[nstage++] = res;
+    }
+    if (!strcmp(res, "FAIL"))
+        nfail++;
+}
+
+static uint8_t *load(const char *path, size_t *len)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return NULL;
+    uint8_t *b = malloc(1 << 20);
+    *len = b ? fread(b, 1, 1 << 20, f) : 0;
+    fclose(f);
+    return *len ? b : NULL;
+}
+
+static void hexdump(const uint8_t *b, size_t n)
+{
+    for (size_t i = 0; i < n; i += 16) {
+        say("    %04zx ", i);
+        for (size_t j = i; j < i + 16 && j < n; j++)
+            say(" %02x", b[j]);
+        say("\n");
+    }
+}
+
+/* Stage 1: what the operating system shows us, without opening anything */
+static int stage_usb(void)
+{
+    libusb_context *ctx;
+    libusb_device **list;
+    int found = 0, other = 0;
+    if (libusb_init(&ctx) < 0) {
+        result("usb enumeration", "FAIL", "libusb_init failed");
+        return 0;
+    }
+    ssize_t n = libusb_get_device_list(ctx, &list);
+    say("libusb %d.%d.%d, %zd USB devices visible\n", libusb_get_version()->major, libusb_get_version()->minor,
+        libusb_get_version()->micro, n);
+    for (ssize_t i = 0; i < n; i++) {
+        struct libusb_device_descriptor dd;
+        if (libusb_get_device_descriptor(list[i], &dd) < 0 || dd.idVendor != 0x2304)
+            continue; /* 2304 = Pinnacle */
+        say("  Pinnacle device %04x:%04x  bus %d addr %d  speed %d  bcdUSB %x  bcdDevice %x\n", dd.idVendor, dd.idProduct,
+            libusb_get_bus_number(list[i]), libusb_get_device_address(list[i]), libusb_get_device_speed(list[i]),
+            dd.bcdUSB, dd.bcdDevice);
+        if (dd.idProduct == 0x021e || dd.idProduct == 0x021d || dd.idProduct == 0x021b)
+            found++;
+        else
+            other++;
+        struct libusb_config_descriptor *cd;
+        if (libusb_get_active_config_descriptor(list[i], &cd) < 0)
+            continue;
+        for (int k = 0; k < cd->bNumInterfaces; k++)
+            for (int a = 0; a < cd->interface[k].num_altsetting; a++) {
+                const struct libusb_interface_descriptor *id = &cd->interface[k].altsetting[a];
+                say("    interface %d alt %d class %02x, endpoints:", id->bInterfaceNumber, id->bAlternateSetting,
+                    id->bInterfaceClass);
+                for (int e = 0; e < id->bNumEndpoints; e++)
+                    say(" %02x(%s,%d)", id->endpoint[e].bEndpointAddress,
+                        (id->endpoint[e].bmAttributes & 3) == 2 ? "bulk" : "other", id->endpoint[e].wMaxPacketSize);
+                say("\n");
+            }
+        libusb_free_config_descriptor(cd);
+    }
+    libusb_free_device_list(list, 1);
+    libusb_exit(ctx);
+    say("expected for a DVC170: 2304:021e, endpoints 02 84 86 88, all bulk 512 bytes at high speed (speed 3)\n");
+    if (found)
+        result("usb enumeration", "PASS", "");
+    else if (other)
+        result("usb enumeration", "FAIL", "a Pinnacle device is present but not 021e/021d/021b: send these lines");
+    else
+        result("usb enumeration", "FAIL", "no Pinnacle device. Cable, port, a USB hub, or the driver of another OS claims it");
+    return found;
+}
+
+static const char *describe(int r)
+{
+    switch (r) {
+    case LIBUSB_ERROR_ACCESS: return "permission denied (Linux: udev rule or run as root; Windows: install the WinUSB/libusbK driver with Zadig)";
+    case LIBUSB_ERROR_BUSY: return "another driver or program owns the device";
+    case LIBUSB_ERROR_NO_DEVICE: return "device not found or it vanished (hung: replug)";
+    case LIBUSB_ERROR_TIMEOUT: return "timed out (device hung: replug)";
+    case LIBUSB_ERROR_NOT_SUPPORTED: return "operation not supported (wrong driver bound)";
+    default: return "";
+    }
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 2 || argc > 5) {
+        fprintf(stderr, "usage: go7007-diag go7007fw.bin [go7007tv.bin] [seconds] [report.txt]\n");
+        return 2;
+    }
+    const char *repname = argc > 4 ? argv[4] : "go7007-diag-report.txt";
+    int secs = argc > 3 ? atoi(argv[3]) : 5;
+    if (secs < 1)
+        secs = 5;
+    rep = fopen(repname, "w");
+    setenv("GO7007_DEBUG", "1", 1);
+    say("go7007-diag (DVC170 staged self-test)\n");
+    say("report file: %s\n\n", rep ? repname : "(cannot write)");
+
+    size_t bl = 0, tl = 0;
+    uint8_t *boot = load(argv[1], &bl), *tmpl = argc > 2 ? load(argv[2], &tl) : NULL;
+    if (!boot || bl < 16 || memcmp(boot, "WISGO7007FW", 11)) {
+        say("cannot use %s as the boot image (missing, or no WISGO7007FW header)\n", argv[1]);
+        return 2;
+    }
+    say("boot image %s: %zu bytes\n", argv[1], bl);
+    if (argc > 2 && !tmpl)
+        say("cannot read %s: encoder stages will be skipped\n", argv[2]);
+    else if (tmpl)
+        say("encode template %s: %zu bytes\n", argv[2], tl);
+    say("\n");
+
+    say("== 1. USB enumeration ==\n");
+    if (!stage_usb())
+        goto summary;
+
+    say("== 2. open and claim interface 0 ==\n");
+    go7007_t *g = NULL;
+    int r = go7007_open(&g, 0, 0);
+    if (r) {
+        say("open returned %d (%s) %s\n", r, libusb_strerror(r), describe(r));
+        result("open", "FAIL", libusb_strerror(r));
+        goto summary;
+    }
+    result("open", "PASS", "");
+
+    say("== 3. boot (HPI reset, wait 0x55aa, upload image, wait 0x5a5a) ==\n");
+    if ((r = go7007_boot(g, boot, bl))) {
+        say("boot returned %d (%s) %s\n", r, libusb_strerror(r), describe(r));
+        say("the last 'go7007 boot:' line above is the step that failed. Expected values: 55aa then 5a5a\n");
+        result("boot", "FAIL", libusb_strerror(r));
+        go7007_close(g);
+        goto summary;
+    }
+    result("boot", "PASS", "");
+
+    say("== 4. encoder registers and I2C bus scan ==\n");
+    uint16_t gp[3] = {0xffff, 0xffff, 0xffff};
+    int gpok = 1;
+    for (int k = 0; k < 3; k++)
+        if (go7007_read_addr(g, (uint16_t)(0x3c80 + k), &gp[k]))
+            gpok = 0;
+    say("gpio 0x3c80=%04x 0x3c81=%04x 0x3c82=%04x   (a working DVC170 gave 00ff 003f 0000)\n", gp[0], gp[1], gp[2]);
+    int ndev = 0, have21 = 0;
+    for (int a = 0x08; a < 0x78; a++) {
+        uint8_t v;
+        if (go7007_i2c_read(g, (uint8_t)a, 0x00, &v) || v == 0xff)
+            continue;
+        ndev++;
+        if (a == 0x21)
+            have21 = 1;
+        say("i2c 0x%02x answers; regs 0x00-0x1f:", a);
+        for (int reg = 0; reg < 0x20; reg++)
+            say(" %02x", go7007_i2c_read(g, (uint8_t)a, (uint8_t)reg, &v) ? 0xee : v);
+        say("\n");
+    }
+    say("expected: one device at 0x21 (SAA7115 decoder) reading 00 c8 04 0c 45 00 02 7f 80 80 ...\n");
+    if (!gpok)
+        result("encoder registers", "FAIL", "HPI register reads fail");
+    else if (!have21 && ndev)
+        result("i2c scan", "FAIL", "devices answer, but not the SAA7115 at 0x21: this unit has a different decoder, send the report");
+    else if (!have21)
+        result("i2c scan", "FAIL", "nothing answers on the I2C bus (a different board revision?)");
+    else
+        result("i2c scan", "PASS", "");
+
+    say("== 5. decoder setup ==\n");
+    int dec_ok = 0;
+    if (!have21) {
+        result("decoder setup", "SKIP", "no SAA7115");
+    } else if ((r = go7007_init_decoder(g))) {
+        result("decoder setup", "FAIL", libusb_strerror(r));
+    } else {
+        /* the same registers go7007_init_decoder writes last: they must read back what was written */
+        static const struct { uint8_t reg, want; } chk[] = {{0x85, 0x20}, {0x87, 0x01}, {0xcc, 0xd0}, {0xcd, 0x02}, {0xce, 0xf8}};
+        int bad = 0;
+        for (size_t i = 0; i < sizeof chk / sizeof *chk; i++) {
+            uint8_t v = 0xee;
+            go7007_i2c_read(g, 0x21, chk[i].reg, &v);
+            say("  reg 0x%02x = %02x (wrote %02x)%s\n", chk[i].reg, v, chk[i].want, v == chk[i].want ? "" : "  MISMATCH");
+            bad += v != chk[i].want;
+        }
+        dec_ok = !bad;
+        result("decoder setup", bad ? "FAIL" : "PASS", bad ? "registers do not hold what was written" : "");
+    }
+
+    say("== 6. video signal ==\n");
+    if (have21) {
+        uint8_t s1e = 0, s1f = 0;
+        go7007_i2c_read(g, 0x21, 0x1e, &s1e);
+        go7007_i2c_read(g, 0x21, 0x1f, &s1f);
+        say("status 0x1e=%02x 0x1f=%02x   bit 6 of 0x1f = signal locked, bit 5 = 60 Hz (NTSC) vs 50 Hz (PAL)\n", s1e, s1f);
+        say("lock: %s, standard: %s, colour burst: %s\n", s1f & 0x40 ? "yes" : "NO", s1f & 0x20 ? "60 Hz" : "50 Hz",
+            s1f & 0x01 ? "yes" : "no");
+        if (!(s1f & 0x40))
+            result("video signal", "FAIL", "decoder does not lock: nothing on the composite input, wrong input, or no sync. The encoder test below still runs");
+        else if (!(s1f & 0x20))
+            result("video signal", "FAIL", "PAL (50 Hz) source: the encoder here is NTSC only");
+        else
+            result("video signal", "PASS", "");
+    } else {
+        result("video signal", "SKIP", "no decoder");
+    }
+
+    say("== 7. encoder start and stream (%d s) ==\n", secs);
+    if (!tmpl) {
+        result("encoder", "SKIP", "no go7007tv.bin given");
+    } else {
+        if ((r = go7007_start(g, tmpl, tl))) {
+            say("start returned %d (%s) %s\n", r, libusb_strerror(r), describe(r));
+            result("encoder start", "FAIL", libusb_strerror(r));
+        } else {
+            result("encoder start", "PASS", "");
+            static uint8_t buf[16384], abuf[4096], first[256];
+            size_t nfirst = 0;
+            unsigned long raw = 0, audio = 0, reads = 0, timeouts = 0;
+            time_t end = time(NULL) + secs;
+            int lastr = 0;
+            while (time(NULL) < end) {
+                int ag = 0;
+                go7007_read_audio(g, abuf, sizeof abuf, &ag, 50);
+                audio += (unsigned long)ag;
+                int got = 0;
+                lastr = go7007_read_video(g, buf, sizeof buf, &got, 1000);
+                reads++;
+                if (got > 0) {
+                    if (nfirst < sizeof first) {
+                        size_t c = (size_t)got < sizeof first - nfirst ? (size_t)got : sizeof first - nfirst;
+                        memcpy(first + nfirst, buf, c);
+                        nfirst += c;
+                    }
+                    raw += (unsigned long)got;
+                } else if (lastr == LIBUSB_ERROR_TIMEOUT) {
+                    timeouts++;
+                } else if (lastr) {
+                    say("video read error: %s\n", libusb_strerror(lastr));
+                    break;
+                }
+            }
+            say("video endpoint 0x86: %lu bytes in %lu reads (%lu timeouts); audio endpoint 0x88: %lu bytes\n", raw, reads,
+                timeouts, audio);
+            if (nfirst) {
+                say("first %zu video bytes (a JPEG frame starts ff d8):\n", nfirst);
+                hexdump(first, nfirst);
+            }
+            if (!raw)
+                result("video stream", "FAIL", "the encoder started but sent no data on endpoint 0x86");
+            else {
+                int jpeg = 0;
+                for (size_t i = 0; i + 1 < nfirst; i++)
+                    jpeg |= first[i] == 0xff && first[i + 1] == 0xd8;
+                result("video stream", jpeg ? "PASS" : "FAIL",
+                       jpeg ? "" : "data arrives, but no JPEG start (ff d8) in the first bytes: send the report");
+            }
+        }
+    }
+    (void)dec_ok;
+    say("resetting the encoder (boot again) so it stops streaming\n");
+    go7007_boot(g, boot, bl);
+    go7007_close(g);
+
+summary:
+    say("== summary ==\n");
+    for (int i = 0; i < nstage; i++)
+        say("  %-4s %s\n", stage_res[i], stage_name[i]);
+    say("\n%s\n", nfail ? "Some stages failed. Unplug the device, wait 5 seconds, plug it in, and send the report file (and tell which\n"
+                         "operating system and which USB port or hub this was)."
+                       : "All stages passed.");
+    if (rep)
+        fclose(rep);
+    return nfail ? 1 : 0;
+}

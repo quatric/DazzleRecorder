@@ -58,6 +58,9 @@ $(BUILD)/go7007-probe: src/go7007_probe.c $(BUILD)/go7007.o $(BUILD)/go7007_fw.o
 $(BUILD)/go7007-capture: src/go7007_capture.c $(BUILD)/go7007.o $(BUILD)/go7007_fw.o $(LIBUSB)
 	$(CC) $(CFLAGS) -I$(V) $^ $(SYSLIBS) -o $@
 
+$(BUILD)/go7007-diag: src/go7007_diag.c $(BUILD)/go7007.o $(BUILD)/go7007_fw.o $(LIBUSB)
+	$(CC) $(CFLAGS) -I$(V) $^ $(SYSLIBS) -o $@
+
 $(BUILD)/test_go7007: tests/test_go7007.c $(BUILD)/go7007.o $(BUILD)/go7007_fw.o $(LIBUSB)
 	$(CC) $(CFLAGS) -I$(V) $^ $(SYSLIBS) -o $@
 
