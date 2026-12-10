@@ -58,6 +58,8 @@ static inline int go7007_fls(unsigned x)
 #define V4L2_PIX_FMT_H263 5
 
 #define GO7007_BOARD_HAS_AUDIO (1 << 0)
+#define GO7007_SENSOR_VALID_ENABLE (1 << 5)
+#define GO7007_SENSOR_656 (1 << 6)
 #define GO7007_SENSOR_CONFIG_MASK 0x7f
 #define GO7007_SENSOR_TV (1 << 7)
 #define GO7007_SENSOR_VBI (1 << 8)

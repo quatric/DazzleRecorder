@@ -1608,19 +1608,25 @@ fw_failed:
 /* Board description for the DVC170: the Linux "Matrix II" layout (EZ-USB, SAA7115 on the
  * encoder's I2C bus, I2S audio), the closest known match. shortcut: not checked against the
  * Windows driver's own table, compare if audio or the picture is off. */
-static const struct go7007_board_info board_matrix_ii = {
+static struct go7007_board_info board_matrix_ii = {
 	.flags = GO7007_BOARD_HAS_AUDIO,
 	.audio_flags = GO7007_AUDIO_I2S_MODE_1 | GO7007_AUDIO_WORD_16,
 	.audio_rate = 48000,
 	.audio_bclk_div = 8,
 	.audio_main_div = 2,
 	.hpi_buffer_cap = 7,
-	.sensor_flags = GO7007_SENSOR_TV | GO7007_SENSOR_VBI,
+	/* BT.656 with embedded sync, as every Linux TV board; no VALID_ENABLE: the ADV7180 has no data-valid pin */
+	.sensor_flags = GO7007_SENSOR_656 | GO7007_SENSOR_TV | GO7007_SENSOR_VBI,
 };
 
 /* Encode firmware for 720x480 NTSC MJPEG, assembled from the template file. */
 int go7007_build_mjpeg_ntsc(const u8 *tmpl, size_t tmpl_len, u8 **fw, int *fwlen)
 {
+	/* GO7007_SENSOR=0xNN replaces the low 7 sensor-config bits (polarities, 8/16 bit, VALID_ENABLE, 656), for the diag */
+	const char *ov = getenv("GO7007_SENSOR");
+	if (ov && *ov)
+		board_matrix_ii.sensor_flags = (board_matrix_ii.sensor_flags & ~GO7007_SENSOR_CONFIG_MASK) |
+					       (strtoul(ov, NULL, 0) & GO7007_SENSOR_CONFIG_MASK);
 	struct go7007 go = {
 		.board_info = &board_matrix_ii,
 		.standard = GO7007_STD_NTSC,
