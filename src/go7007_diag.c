@@ -427,6 +427,61 @@ int main(int argc, char **argv)
                n < 0 ? "the bridge does not know request 0x41" : woke ? "a setting changed the decoder status: tell me which" : "no setting changed the decoder status");
     }
 
+    if (have21 && getenv("DIAG_EZRESET")) {
+        /* The EZ-USB port read by request 0x41 reads 7f after boot and takes any value written with 0x40 value 0x7fXX.
+         * Pulling some of its pins low killed the decoder's I2C and reverted its registers (a reset or power line).
+         * Pull each pin low on its own, release it, and see which one resets the decoder; then use it on the
+         * decoder properly: reset pulse, set up again, look at the status. */
+        say("== 6e. EZ-USB reset-line search (DIAG_EZRESET is set) ==\n");
+        int cand = -1;
+        for (int pin = 0; pin < 7; pin++) {
+            uint8_t before = 0xee, low = 0xee, after = 0xee, st1 = 0xee, st2 = 0xee;
+            go7007_init_decoder(g);
+            go7007_i2c_read(g, 0x21, 0x85, &before);
+            go7007_vendor(g, 0x40, 0x7f00 | (0x7f & ~(1 << pin)), 0, NULL, 0, 0);
+            struct timespec ts = {0, 150 * 1000 * 1000};
+            nanosleep(&ts, NULL);
+            int lr = go7007_i2c_read(g, 0x21, 0x85, &low);
+            go7007_vendor(g, 0x40, 0x7f7f, 0, NULL, 0, 0);
+            nanosleep(&ts, NULL);
+            int ar = go7007_i2c_read(g, 0x21, 0x85, &after);
+            go7007_i2c_read(g, 0x21, 0x1e, &st1);
+            go7007_i2c_read(g, 0x21, 0x1f, &st2);
+            int reset = !ar && after != before;
+            say("  pin %d low: reg 0x85 before %02x, while low %s%02x, after release %s%02x, status %02x %02x%s\n", pin, before,
+                lr ? "(read failed) " : "", low, ar ? "(read failed) " : "", after, st1, st2, reset ? "   <- decoder was reset" : "");
+            if (reset && cand < 0)
+                cand = pin;
+        }
+        go7007_vendor(g, 0x40, 0x7f7f, 0, NULL, 0, 0);
+        if (cand >= 0) {
+            say("pulsing pin %d, then setting the decoder up again\n", cand);
+            struct timespec ts = {0, 300 * 1000 * 1000};
+            go7007_vendor(g, 0x40, 0x7f00 | (0x7f & ~(1 << cand)), 0, NULL, 0, 0);
+            nanosleep(&ts, NULL);
+            go7007_vendor(g, 0x40, 0x7f7f, 0, NULL, 0, 0);
+            nanosleep(&ts, NULL);
+            go7007_init_decoder(g);
+            nanosleep(&ts, NULL);
+            say("status 0x1e/0x1f after the reset, ten readings:");
+            int live = 0;
+            for (int k = 0; k < 10; k++) {
+                uint8_t a = 0xee, b = 0xee;
+                nanosleep(&(struct timespec){0, 100 * 1000 * 1000}, NULL);
+                go7007_i2c_read(g, 0x21, 0x1e, &a);
+                go7007_i2c_read(g, 0x21, 0x1f, &b);
+                live |= a || b;
+                say(" %02x/%02x", a, b);
+            }
+            say("\n");
+            char msg[96];
+            snprintf(msg, sizeof msg, live ? "the decoder status is alive after a reset: the reset line is pin %d" : "pin %d resets the decoder, but the status stays 00", cand);
+            result("reset-line search", live ? "PASS" : "FAIL", msg);
+        } else {
+            result("reset-line search", "FAIL", "no single pin reset the decoder");
+        }
+    }
+
     say("== 7. encoder start and stream (%d s) ==\n", secs);
     if (!tmpl) {
         result("encoder", "SKIP", "no go7007tv.bin given");
