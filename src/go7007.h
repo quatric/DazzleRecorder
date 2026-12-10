@@ -42,7 +42,8 @@ int go7007_i2c_write(go7007_t *g, uint8_t addr, uint8_t reg, uint8_t val);
 int go7007_read_video(go7007_t *g, uint8_t *buf, int len, int *got, unsigned timeout_ms);
 int go7007_read_audio(go7007_t *g, uint8_t *buf, int len, int *got, unsigned timeout_ms);
 
-/* Program the SAA7115 (7-bit I2C 0x21) for NTSC composite, 720x480, 48 kHz audio clock. */
+/* Program the decoder at 7-bit I2C 0x21 for composite input: an SAA7115 (NTSC, 720x480, 48 kHz audio clock),
+ * or the ADV7180 that some DVC170s carry instead (detected by its chip ID). */
 int go7007_init_decoder(go7007_t *g);
 
 /* Composite (0) or S-Video (1) input, picture controls (0 brightness, 1 contrast, 2 hue, 3 saturation; 0-255,
@@ -50,7 +51,10 @@ int go7007_init_decoder(go7007_t *g);
 int go7007_set_input(go7007_t *g, int svideo);
 int go7007_set_input_mode(go7007_t *g, int mode); /* SAA7115 register 0x02 mode 0-9, for diagnostics */
 int go7007_set_picture(go7007_t *g, int which, int v);
+/* status: bit 0 = locked to a signal, bit 5 = 60 Hz (either decoder) */
 int go7007_decoder_status(go7007_t *g, uint8_t *status);
+/* 1 when go7007_init_decoder found an ADV7180 at 0x21 instead of an SAA7115 */
+int go7007_decoder_is_adv7180(go7007_t *g);
 
 /* Build the 720x480 NTSC MJPEG encode firmware from the template (go7007tv.bin from linux-firmware)
  * and send it. The encoder then streams on endpoint 0x86 until go7007_boot() resets it. */

@@ -117,8 +117,7 @@ void dvc170_info(dvc170_t *d, dvc100_info_t *info)
     pthread_mutex_unlock(&d->lock);
     info->decoder_addr = 0x42;
     info->decoder_ver = ver;
-    /* reported in the SAA7113 layout the apps read: bit 0 locked, bit 5 60 Hz */
-    info->decoder_status = (uint8_t)((s & 0x40 ? 0 : 1) | (s & 0x20));
+    info->decoder_status = s; /* already bit 0 locked, bit 5 60 Hz: the layout the apps read */
 }
 
 int dvc170_set_input(dvc170_t *d, dvc100_input_t input)

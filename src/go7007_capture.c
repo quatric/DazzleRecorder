@@ -54,10 +54,9 @@ int main(int argc, char **argv)
     STEP(go7007_boot(g, boot, bl), "boot (replug the device and try again)");
     puts("booted");
     STEP(go7007_init_decoder(g), "decoder setup");
-    uint8_t s1e = 0, s1f = 0;
-    go7007_i2c_read(g, 0x21, 0x1e, &s1e);
-    go7007_i2c_read(g, 0x21, 0x1f, &s1f);
-    printf("decoder status 0x1e=%02x 0x1f=%02x (bit 6 of 0x1f clear = signal locked)\n", s1e, s1f);
+    uint8_t s1f = 0;
+    go7007_decoder_status(g, &s1f);
+    printf("decoder %s: %s, %s\n", go7007_decoder_is_adv7180(g) ? "ADV7180" : "SAA7115", s1f & 1 ? "locked" : "no signal", s1f & 0x20 ? "60 Hz" : "50 Hz");
     {   /* read back what the decoder setup should have written: 02=00 09=53 80=20 83=01 85=20 87=01 */
         static const uint8_t regs[] = {0x02, 0x09, 0x80, 0x83, 0x85, 0x87, 0x88, 0xcc, 0xcd, 0xce, 0xcf};
         printf("decoder readback:");

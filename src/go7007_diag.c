@@ -268,7 +268,7 @@ int main(int argc, char **argv)
             say(" %02x", go7007_i2c_read(g, (uint8_t)a, (uint8_t)reg, &v) ? 0xee : v);
         say("\n");
     }
-    say("expected: one device at 0x21 (SAA7115 decoder) reading 00 c8 04 0c 45 00 02 7f 80 80 ...\n");
+    say("expected: one device at 0x21, the decoder; 00 c8 04 0c 45 00 02 7f 80 80 ... are ADV7180 reset values\n");
     if (!gpok)
         result("encoder registers", "FAIL", "HPI register reads fail");
     else if (!have21 && ndev)
@@ -281,14 +281,18 @@ int main(int argc, char **argv)
     say("== 5. decoder setup ==\n");
     int dec_ok = 0;
     if (!have21) {
-        result("decoder setup", "SKIP", "no SAA7115");
+        result("decoder setup", "SKIP", "no decoder at 0x21");
     } else if ((r = go7007_init_decoder(g))) {
         result("decoder setup", "FAIL", libusb_strerror(r));
     } else {
         /* the same registers go7007_init_decoder writes last: they must read back what was written */
-        static const struct { uint8_t reg, want; } chk[] = {{0x85, 0x20}, {0x87, 0x01}, {0xcc, 0xd0}, {0xcd, 0x02}, {0xce, 0xf8}};
+        static const struct chk_t { uint8_t reg, want; } saa[] = {{0x85, 0x20}, {0x87, 0x01}, {0xcc, 0xd0}, {0xcd, 0x02}, {0xce, 0xf8}, {0, 0}},
+                                                   adv[] = {{0x00, 0x30}, {0x04, 0xc5}, {0xe6, 0x4f}, {0, 0}};
+        const int is_adv = go7007_decoder_is_adv7180(g);
+        say("decoder chip: %s\n", is_adv ? "ADV7180 (Analog Devices)" : "SAA7115 (Philips)");
+        const struct chk_t *chk = is_adv ? adv : saa;
         int bad = 0;
-        for (size_t i = 0; i < sizeof chk / sizeof *chk; i++) {
+        for (size_t i = 0; chk[i].want; i++) {
             uint8_t v = 0xee;
             go7007_i2c_read(g, 0x21, chk[i].reg, &v);
             say("  reg 0x%02x = %02x (wrote %02x)%s\n", chk[i].reg, v, chk[i].want, v == chk[i].want ? "" : "  MISMATCH");
@@ -300,8 +304,9 @@ int main(int argc, char **argv)
 
     say("== 6. video signal ==\n");
     if (have21) {
-        static const struct { int lo, hi; } rng[] = {{0x00, 0x1f}, {0x80, 0x8f}};
-        for (size_t k = 0; k < sizeof rng / sizeof *rng; k++) {
+        const int is_adv = go7007_decoder_is_adv7180(g);
+        static const struct { int lo, hi; } rng[] = {{0x00, 0x1f}, {0x80, 0x8f}, {0x00, 0x1f}, {0xe0, 0xef}};
+        for (size_t k = is_adv ? 2 : 0; k < (is_adv ? 4u : 2u); k++) {
             say("decoder regs 0x%02x-0x%02x after setup:", rng[k].lo, rng[k].hi);
             for (int reg = rng[k].lo; reg <= rng[k].hi; reg++) {
                 uint8_t v;
@@ -309,27 +314,31 @@ int main(int argc, char **argv)
             }
             say("\n");
         }
-        say("status 0x1e/0x1f, ten readings 100 ms apart:");
+        /* raw status: SAA7115 0x1e/0x1f; ADV7180 0x10 (bit 0 in lock, bit 2 colour locked, bits 6-4 standard) / 0x13 */
+        const uint8_t ra = is_adv ? 0x10 : 0x1e, rb = is_adv ? 0x13 : 0x1f;
+        say("raw status 0x%02x/0x%02x and lock, ten readings 100 ms apart:", ra, rb);
+        uint8_t st = 0;
         for (int k = 0; k < 10; k++) {
             uint8_t a = 0xee, b = 0xee;
             struct timespec ts = {0, 100 * 1000 * 1000};
             nanosleep(&ts, NULL);
-            go7007_i2c_read(g, 0x21, 0x1e, &a);
-            go7007_i2c_read(g, 0x21, 0x1f, &b);
-            say(" %02x/%02x", a, b);
+            go7007_i2c_read(g, 0x21, ra, &a);
+            go7007_i2c_read(g, 0x21, rb, &b);
+            go7007_decoder_status(g, &st);
+            say(" %02x/%02x=%s", a, b, st & 1 ? "lock" : "none");
         }
         say("\n");
-        uint8_t s1e = 0, s1f = 0;
-        go7007_i2c_read(g, 0x21, 0x1e, &s1e);
-        go7007_i2c_read(g, 0x21, 0x1f, &s1f);
-        say("status 0x1e=%02x 0x1f=%02x   bit 6 of 0x1f clear = horizontal lock, bit 5 set = 60 Hz (NTSC), clear = 50 Hz (PAL)\n", s1e, s1f);
-        if (!s1e && !s1f)
-            say("both status bytes read 00: the decoder sees nothing at all (no source on the input, or the wrong input)\n");
-        say("lock: %s, standard: %s, colour burst: %s\n", s1f & 0x40 ? "NO" : "yes", s1f & 0x20 ? "60 Hz" : "50 Hz",
-            s1f & 0x01 ? "yes" : "no");
-        if (s1f & 0x40)
+        if (is_adv) {
+            static const char *std[] = {"NTSC-M/J", "NTSC-4.43", "PAL-M", "PAL-60", "PAL-B/G/H/I/D", "SECAM", "PAL-Combination N", "SECAM-525"};
+            uint8_t s10 = 0;
+            go7007_i2c_read(g, 0x21, 0x10, &s10);
+            say("ADV7180 status 0x10=%02x: in lock %s, colour locked %s, standard %s\n", s10, s10 & 1 ? "yes" : "no",
+                s10 & 4 ? "yes" : "no", std[(s10 >> 4) & 7]);
+        }
+        say("lock: %s, standard: %s\n", st & 1 ? "yes" : "NO", st & 0x20 ? "60 Hz" : "50 Hz");
+        if (!(st & 1))
             result("video signal", "FAIL", "decoder does not lock: nothing on the composite input, wrong input, or no sync. The encoder test below still runs");
-        else if (!(s1f & 0x20))
+        else if (!(st & 0x20))
             result("video signal", "FAIL", "PAL (50 Hz) source: the encoder here is NTSC only");
         else
             result("video signal", "PASS", "");
@@ -339,20 +348,25 @@ int main(int argc, char **argv)
 
     say("== 6b. input scan (which decoder input sees a picture) ==\n");
     if (have21) {
-        say("mode: status 0x1e 0x1f (lock = bit 6 of 0x1f clear, burst = bit 0 set, 60 Hz = bit 5 set)\n");
+        const int is_adv = go7007_decoder_is_adv7180(g);
+        say("mode: lock (input names for the %s)\n", is_adv ? "ADV7180: composite AIN1-6, S-Video AIN1/2, 3/4, 5/6" : "SAA7115");
         int best = -1;
-        for (int mode = 0; mode < 10; mode++) {
-            uint8_t a = 0xee, b = 0xee;
+        for (int mode = 0; mode < (is_adv ? 9 : 10); mode++) {
+            uint8_t st = 0, raw = 0xee;
             go7007_set_input_mode(g, mode);
-            for (int k = 0; k < 6; k++) { /* give the decoder time to lock, keep the last reading */
+            for (int k = 0; k < 8; k++) { /* give the decoder time to lock, keep the last reading */
                 struct timespec ts = {0, 100 * 1000 * 1000};
                 nanosleep(&ts, NULL);
-                go7007_i2c_read(g, 0x21, 0x1e, &a);
-                go7007_i2c_read(g, 0x21, 0x1f, &b);
+                go7007_decoder_status(g, &st);
             }
-            int live = !(b & 0x40) && (b & 0x01);
-            say("  %d (%s%d): %02x %02x%s\n", mode, mode < 6 ? "composite AI1" : "S-Video pair ", mode < 6 ? mode + 1 : mode - 5, a, b,
-                live ? "   <- picture" : "");
+            go7007_i2c_read(g, 0x21, is_adv ? 0x10 : 0x1f, &raw);
+            int live = st & 1;
+            if (is_adv)
+                say("  %d (%s%d): raw %02x %s%s\n", mode, mode < 6 ? "composite AIN" : "S-Video pair ", mode < 6 ? mode + 1 : mode - 5, raw,
+                    live ? "lock" : "none", live ? "   <- picture" : "");
+            else
+                say("  %d (%s%d): raw %02x %s%s\n", mode, mode < 6 ? "composite AI1" : "S-Video pair ", mode < 6 ? mode + 1 : mode - 5, raw,
+                    live ? "lock" : "none", live ? "   <- picture" : "");
             if (live && best < 0)
                 best = mode;
         }
@@ -553,13 +567,14 @@ int main(int argc, char **argv)
         for (int i = 0; i < 16; i++)
             say(" %02x", ver[i]);
         say("\nname: %s\n", name);
-        const char *chip = !memcmp(name + 1, "f7115", 5) ? "SAA7115" : !memcmp(name + 1, "f7114", 5) ? "SAA7114"
+        go7007_init_decoder(g); /* reg 0 is the ADV7180's input control: undo the writes above */
+        const char *chip = !memcmp(name, "0123456789abcdef", 16) ? "ADV7180 (reg 0 is a plain register)"
+                         : !memcmp(name + 1, "f7115", 5) ? "SAA7115" : !memcmp(name + 1, "f7114", 5) ? "SAA7114"
                          : !memcmp(name + 1, "f7113", 5) ? "SAA7113" : !memcmp(name, "0000", 4) ? "GM7113C (SAA7113 clone)"
                          : !memcmp(name, "1111111111111111", 16) ? "CJC7113 (SAA7113 clone)" : "unknown";
         say("chip: %s\n", chip);
-        result("decoder chip id", strstr(chip, "7115") || strstr(chip, "7114") ? "PASS" : "FAIL",
-               strstr(chip, "7115") || strstr(chip, "7114") ? "an SAA7114/7115, as the setup expects"
-                                                             : "not an SAA7115: the setup is for the wrong chip (try DIAG_SAA7113=1)");
+        int known = strstr(chip, "7115") || strstr(chip, "7114") || strstr(chip, "ADV7180");
+        result("decoder chip id", known ? "PASS" : "FAIL", known ? "a chip the setup knows" : "unknown decoder: the setup may be for the wrong chip");
     }
 
     if (have21 && getenv("DIAG_SAA7113")) {

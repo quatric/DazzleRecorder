@@ -45,6 +45,7 @@ struct go7007 {
     uint8_t *frame;
     size_t flen, fcap;
     int started; /* a JPEG start marker has been seen */
+    int adv;     /* the decoder at 0x21 is an ADV7180, not an SAA7115 (set by go7007_init_decoder) */
 };
 
 int go7007_build_mjpeg_ntsc(const uint8_t *tmpl, size_t tmpl_len, uint8_t **fw, int *fwlen); /* go7007_fw.c */
@@ -247,9 +248,37 @@ static int rmw(go7007_t *g, uint8_t reg, uint8_t mask, uint8_t set)
     return r ? r : dw(g, reg, (uint8_t)((v & mask) | set));
 }
 
+/* Linux saa7115.c chip ID: write 0 and 1 to reg 0, the low nibbles read back '1' 'f' on any SAA711x. The ADV7180
+ * that some DVC170s carry instead (its reset values 01=c8 03=0c 04=45 07=7f, ident 0x11=1b) reads back what was
+ * written, as reg 0 is its input control. */
+static int is_saa711x(go7007_t *g)
+{
+    uint8_t a = 0, b = 0;
+    if (dw(g, 0, 0) || dr(g, 0, &a) || dw(g, 0, 1) || dr(g, 0, &b))
+        return 1;
+    return (a & 15) == 1 && (b & 15) == 15;
+}
+
+/* ADV7180 (Linux adv7180.c): soft reset, composite AIN1 with NTSC-M/PAL-N/SECAM autodetect, BT.656-4 output
+ * (output control 0x03 keeps its 8-bit BT.656 default) */
+static int init_adv7180(go7007_t *g)
+{
+    int r;
+    if ((r = dw(g, 0x0f, 0x80)))
+        return r;
+    msleep(10);
+    if ((r = dw(g, 0x00, 0x30)) || (r = dw(g, 0x04, 0xc5)))
+        return r;
+    return dw(g, 0xe6, 0x4f);
+}
+
+int go7007_decoder_is_adv7180(go7007_t *g) { return g->adv; }
+
 int go7007_init_decoder(go7007_t *g)
 {
     int r;
+    if ((g->adv = !is_saa711x(g)))
+        return init_adv7180(g);
     if ((r = writeregs(g, saa7115_init_auto_input)) || (r = writeregs(g, saa7115_init_misc)) ||
         (r = writeregs(g, saa7115_cfg_60hz_video)))
         return r;
@@ -276,6 +305,8 @@ int go7007_init_decoder(go7007_t *g)
 
 int go7007_set_input(go7007_t *g, int svideo)
 {
+    if (g->adv) /* shortcut: S-Video on AIN1/AIN2 is a guess, the diag's input scan shows the real pair */
+        return rmw(g, 0x00, 0xf0, svideo ? 6 : 0);
     /* saa711x_s_routing: analog mode 0 = composite on AI11, 6 = S-Video; the chroma trap is bypassed for S-Video */
     int r = rmw(g, 0x02, 0xf0, svideo ? 6 : 0);
     return r ? r : rmw(g, 0x09, 0x7f, svideo ? 0x80 : 0);
@@ -284,6 +315,8 @@ int go7007_set_input(go7007_t *g, int svideo)
 /* SAA7115 analog input mode 0-9 (register 0x02): 0-5 composite on AI11-AI14.., 6-9 S-Video pairs */
 int go7007_set_input_mode(go7007_t *g, int mode)
 {
+    if (g->adv) /* ADV7180 INSEL: 0-5 composite AIN1-6, 6-8 S-Video AIN1/2, 3/4, 5/6 */
+        return rmw(g, 0x00, 0xf0, (uint8_t)(mode & 15));
     int r = rmw(g, 0x02, 0xf0, (uint8_t)(mode & 15));
     return r ? r : rmw(g, 0x09, 0x7f, mode >= 6 ? 0x80 : 0);
 }
@@ -293,6 +326,18 @@ static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v;
 /* which: 0 brightness, 1 contrast, 2 hue, 3 saturation (0-255, 128 = default), as dvc100 */
 int go7007_set_picture(go7007_t *g, int which, int v)
 {
+    if (g->adv) {
+        switch (which) {
+        case 0: return dw(g, 0x0a, (uint8_t)(int8_t)clampi(v - 128, -128, 127)); /* signed, 0 = default */
+        case 1: return dw(g, 0x08, (uint8_t)clampi(v, 0, 255));
+        case 2: return dw(g, 0x0b, (uint8_t)(int8_t)clampi(128 - v, -128, 127)); /* signed, inverted */
+        case 3: {
+            int r = dw(g, 0xe3, (uint8_t)clampi(v, 0, 255));
+            return r ? r : dw(g, 0xe4, (uint8_t)clampi(v, 0, 255));
+        }
+        }
+        return 0;
+    }
     switch (which) {
     case 0: return dw(g, 0x0a, (uint8_t)clampi(v, 0, 255));
     case 1: return dw(g, 0x0b, (uint8_t)clampi(v * 0x40 / 128, 0, 127));
@@ -302,8 +347,16 @@ int go7007_set_picture(go7007_t *g, int which, int v)
     return 0;
 }
 
-/* Decoder status byte 0x1f: bit 6 (HLCK) clear = horizontal lock, bit 5 set = 60 Hz */
-int go7007_decoder_status(go7007_t *g, uint8_t *status) { return dr(g, 0x1f, status); }
+int go7007_decoder_status(go7007_t *g, uint8_t *status)
+{
+    uint8_t s = 0;
+    int r = dr(g, g->adv ? 0x10 : 0x1f, &s);
+    if (g->adv) /* STATUS1: bit 0 in lock, bits 6-4 detected standard: 0 NTSC, 1 NTSC-4.43, 2 PAL-M, 3 PAL-60, 7 SECAM-525 */
+        *status = (uint8_t)((s & 1) | ((((s >> 4) & 7) <= 3 || ((s >> 4) & 7) == 7) ? 0x20 : 0));
+    else /* SAA7115 0x1f: bit 6 (HLCK) clear = horizontal lock, bit 5 set = 60 Hz */
+        *status = (uint8_t)((s & 0x40 ? 0 : 1) | (s & 0x20));
+    return r;
+}
 
 int go7007_start(go7007_t *g, const uint8_t *tmpl, size_t tmpl_len)
 {
