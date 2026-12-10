@@ -16,6 +16,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifndef _WIN32
+#include <signal.h>
+#include <unistd.h>
+#endif
 
 static FILE *rep;
 
@@ -165,6 +169,18 @@ static const char *describe(int r)
     }
 }
 
+#ifndef _WIN32
+/* a stalled USB transfer must not leave a half-written report: say where it stopped and exit */
+static void on_alarm(int sig)
+{
+    static const char m[] = "\n[HANG] no progress for 90 s (USB stall or the device stopped answering). Unplug and replug it.\n";
+    (void)sig;
+    if (write(1, m, sizeof m - 1) < 0) {}
+    if (rep && write(fileno(rep), m, sizeof m - 1) < 0) {}
+    _exit(3);
+}
+#endif
+
 int main(int argc, char **argv)
 {
     if (argc > 3 || (argc > 1 && atoi(argv[1]) < 1)) {
@@ -174,6 +190,10 @@ int main(int argc, char **argv)
     int secs = argc > 1 ? atoi(argv[1]) : 5;
     const char *repname = argc > 2 ? argv[2] : "go7007-diag-report.txt";
     rep = fopen(repname, "w");
+#ifndef _WIN32
+    signal(SIGALRM, on_alarm);
+    alarm(90);
+#endif
 #ifdef _WIN32
     _putenv("GO7007_DEBUG=1");
 #else
@@ -263,6 +283,25 @@ int main(int argc, char **argv)
 
     say("== 6. video signal ==\n");
     if (have21) {
+        static const struct { int lo, hi; } rng[] = {{0x00, 0x1f}, {0x80, 0x8f}};
+        for (size_t k = 0; k < sizeof rng / sizeof *rng; k++) {
+            say("decoder regs 0x%02x-0x%02x after setup:", rng[k].lo, rng[k].hi);
+            for (int reg = rng[k].lo; reg <= rng[k].hi; reg++) {
+                uint8_t v;
+                say(" %02x", go7007_i2c_read(g, 0x21, (uint8_t)reg, &v) ? 0xee : v);
+            }
+            say("\n");
+        }
+        say("status 0x1e/0x1f, ten readings 100 ms apart:");
+        for (int k = 0; k < 10; k++) {
+            uint8_t a = 0xee, b = 0xee;
+            struct timespec ts = {0, 100 * 1000 * 1000};
+            nanosleep(&ts, NULL);
+            go7007_i2c_read(g, 0x21, 0x1e, &a);
+            go7007_i2c_read(g, 0x21, 0x1f, &b);
+            say(" %02x/%02x", a, b);
+        }
+        say("\n");
         uint8_t s1e = 0, s1f = 0;
         go7007_i2c_read(g, 0x21, 0x1e, &s1e);
         go7007_i2c_read(g, 0x21, 0x1f, &s1f);
