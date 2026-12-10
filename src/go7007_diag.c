@@ -287,7 +287,7 @@ int main(int argc, char **argv)
     } else {
         /* the same registers go7007_init_decoder writes last: they must read back what was written */
         static const struct chk_t { uint8_t reg, want; } saa[] = {{0x85, 0x20}, {0x87, 0x01}, {0xcc, 0xd0}, {0xcd, 0x02}, {0xce, 0xf8}, {0, 0}},
-                                                   adv[] = {{0x00, 0x30}, {0x04, 0xc5}, {0xe6, 0x4f}, {0, 0}};
+                                                   adv[] = {{0x00, 0x34}, {0x04, 0xc5}, {0xe6, 0x4f}, {0, 0}};
         const int is_adv = go7007_decoder_is_adv7180(g);
         say("decoder chip: %s\n", is_adv ? "ADV7180 (Analog Devices)" : "SAA7115 (Philips)");
         const struct chk_t *chk = is_adv ? adv : saa;
@@ -370,9 +370,11 @@ int main(int argc, char **argv)
             if (live && best < 0)
                 best = mode;
         }
-        go7007_set_input_mode(g, 0);
+        go7007_set_input(g, 0); /* the apps' composite input */
+        if (best >= 0 && best != (go7007_decoder_is_adv7180(g) ? 4 : 0))
+            go7007_set_input_mode(g, best); /* stream from where the picture is */
         if (best >= 0)
-            result("input scan", "PASS", best ? "a picture is on a mode other than 0: the apps use mode 0, tell me which" : "");
+            result("input scan", "PASS", best == (go7007_decoder_is_adv7180(g) ? 4 : 0) ? "the picture is on the apps' composite input" : "a picture is on another input than the apps' composite one: tell me which");
         else
             result("input scan", "FAIL", "no input mode shows a picture: no source connected, a dead jack, or the signal is not NTSC/PAL");
     } else {

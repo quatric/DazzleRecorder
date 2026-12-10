@@ -259,7 +259,7 @@ static int is_saa711x(go7007_t *g)
     return (a & 15) == 1 && (b & 15) == 15;
 }
 
-/* ADV7180 (Linux adv7180.c): soft reset, composite AIN1 with NTSC-M/PAL-N/SECAM autodetect, BT.656-4 output
+/* ADV7180 (Linux adv7180.c): soft reset, composite AIN5 (INSEL 4, where the DVC170's jack locked) with NTSC-M/PAL-N/SECAM autodetect, BT.656-4 output
  * (output control 0x03 keeps its 8-bit BT.656 default) */
 static int init_adv7180(go7007_t *g)
 {
@@ -267,7 +267,7 @@ static int init_adv7180(go7007_t *g)
     if ((r = dw(g, 0x0f, 0x80)))
         return r;
     msleep(10);
-    if ((r = dw(g, 0x00, 0x30)) || (r = dw(g, 0x04, 0xc5)))
+    if ((r = dw(g, 0x00, 0x34)) || (r = dw(g, 0x04, 0xc5)))
         return r;
     return dw(g, 0xe6, 0x4f);
 }
@@ -305,8 +305,8 @@ int go7007_init_decoder(go7007_t *g)
 
 int go7007_set_input(go7007_t *g, int svideo)
 {
-    if (g->adv) /* shortcut: S-Video on AIN1/AIN2 is a guess, the diag's input scan shows the real pair */
-        return rmw(g, 0x00, 0xf0, svideo ? 6 : 0);
+    if (g->adv) /* composite seen on INSEL 4; shortcut: S-Video INSEL 6 is a guess until a Y/C source is scanned */
+        return rmw(g, 0x00, 0xf0, svideo ? 6 : 4);
     /* saa711x_s_routing: analog mode 0 = composite on AI11, 6 = S-Video; the chroma trap is bypassed for S-Video */
     int r = rmw(g, 0x02, 0xf0, svideo ? 6 : 0);
     return r ? r : rmw(g, 0x09, 0x7f, svideo ? 0x80 : 0);
