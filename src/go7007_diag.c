@@ -535,6 +535,55 @@ int main(int argc, char **argv)
         result("i2c scan per port state", "PASS", "see the lines above: any address that is not 0x21 is new");
     }
 
+    if (have21) {
+        /* Linux saa7115.c identifies the chip by writing 0..15 to reg 0 and reading it back: the low nibbles spell
+         * "1f7115..." on a real SAA7115, "1f7113..." on an SAA7113, all zeros on the GM7113C clone. */
+        say("== 6g. decoder chip ID (as Linux saa7115.c reads it) ==\n");
+        char name[17];
+        uint8_t ver[16];
+        for (int i = 0; i < 16; i++) {
+            go7007_i2c_write(g, 0x21, 0x00, (uint8_t)i);
+            if (go7007_i2c_read(g, 0x21, 0x00, &ver[i]))
+                ver[i] = 0xee;
+            int c = ver[i] & 0x0f;
+            name[i] = (char)(c < 10 ? '0' + c : 'a' + c - 10);
+        }
+        name[16] = 0;
+        say("raw:");
+        for (int i = 0; i < 16; i++)
+            say(" %02x", ver[i]);
+        say("\nname: %s\n", name);
+        const char *chip = !memcmp(name + 1, "f7115", 5) ? "SAA7115" : !memcmp(name + 1, "f7114", 5) ? "SAA7114"
+                         : !memcmp(name + 1, "f7113", 5) ? "SAA7113" : !memcmp(name, "0000", 4) ? "GM7113C (SAA7113 clone)"
+                         : !memcmp(name, "1111111111111111", 16) ? "CJC7113 (SAA7113 clone)" : "unknown";
+        say("chip: %s\n", chip);
+        result("decoder chip id", strstr(chip, "7115") || strstr(chip, "7114") ? "PASS" : "FAIL",
+               strstr(chip, "7115") || strstr(chip, "7114") ? "an SAA7114/7115, as the setup expects"
+                                                             : "not an SAA7115: the setup is for the wrong chip (try DIAG_SAA7113=1)");
+    }
+
+    if (have21 && getenv("DIAG_SAA7113")) {
+        /* Linux gm7113c_init (composite AI11), then the 7113 output setup: the encoder stream below runs with it */
+        say("== 6h. SAA7113/GM7113C setup (DIAG_SAA7113 is set) ==\n");
+        static const uint8_t t[] = {0x01, 0x08, 0x02, 0xc0, 0x03, 0x33, 0x04, 0x00, 0x05, 0x00, 0x06, 0xe9, 0x07, 0x0d,
+                                    0x08, 0x98, 0x09, 0x01, 0x0a, 0x80, 0x0b, 0x47, 0x0c, 0x40, 0x0d, 0x00, 0x0e, 0x01,
+                                    0x0f, 0x2a, 0x10, 0x00, 0x11, 0x0c, 0x12, 0x01, 0x13, 0x00, 0x14, 0x00, 0x15, 0x00,
+                                    0x16, 0x00, 0x17, 0x00};
+        static const uint8_t modes[] = {0xc0, 0xc1, 0xc2, 0xc3, 0xc6, 0xc7, 0xc8, 0xc9};
+        for (size_t m = 0; m < sizeof modes; m++) {
+            for (size_t k = 0; k < sizeof t; k += 2)
+                go7007_i2c_write(g, 0x21, t[k], k == 2 ? modes[m] : t[k + 1]);
+            nanosleep(&(struct timespec){0, 400 * 1000 * 1000}, NULL);
+            uint8_t st = 0xee;
+            go7007_i2c_read(g, 0x21, 0x1f, &st);
+            say("  reg 0x02=%02x: status 0x1f=%02x  (bit 6 set = no lock, bit 0 = ready)\n", modes[m], st);
+        }
+        for (size_t k = 0; k < sizeof t; k += 2)
+            go7007_i2c_write(g, 0x21, t[k], t[k + 1]);
+        say("left in mode 0x02=c0 (composite AI11) for the stream test\n");
+        result("saa7113 setup", "PASS", "see the status lines above; the stream test below uses this setup");
+    }
+
     say("== 7. encoder start and stream (%d s) ==\n", secs);
     if (!tmpl) {
         result("encoder", "SKIP", "no go7007tv.bin given");
