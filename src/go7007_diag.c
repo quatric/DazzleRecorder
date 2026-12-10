@@ -461,9 +461,28 @@ int main(int argc, char **argv)
             nanosleep(&ts, NULL);
             go7007_vendor(g, 0x40, 0x7f7f, 0, NULL, 0, 0);
             nanosleep(&ts, NULL);
+            /* the decoder as the reset left it, before any setup of ours */
+            static const struct { int lo, hi; } dr[] = {{0x00, 0x1f}, {0x40, 0x4f}, {0x80, 0x8f}};
+            for (size_t k = 0; k < sizeof dr / sizeof *dr; k++) {
+                say("regs 0x%02x-0x%02x straight after the reset:", dr[k].lo, dr[k].hi);
+                for (int reg = dr[k].lo; reg <= dr[k].hi; reg++) {
+                    uint8_t v;
+                    say(" %02x", go7007_i2c_read(g, 0x21, (uint8_t)reg, &v) ? 0xee : v);
+                }
+                say("\n");
+            }
+            say("status 0x1e/0x1f with the default setup, five readings:");
+            for (int k = 0; k < 5; k++) {
+                uint8_t a = 0xee, b = 0xee;
+                nanosleep(&(struct timespec){0, 200 * 1000 * 1000}, NULL);
+                go7007_i2c_read(g, 0x21, 0x1e, &a);
+                go7007_i2c_read(g, 0x21, 0x1f, &b);
+                say(" %02x/%02x", a, b);
+            }
+            say("\n");
             go7007_init_decoder(g);
             nanosleep(&ts, NULL);
-            say("status 0x1e/0x1f after the reset, ten readings:");
+            say("status 0x1e/0x1f after the reset and our setup, ten readings:");
             int live = 0;
             for (int k = 0; k < 10; k++) {
                 uint8_t a = 0xee, b = 0xee;
