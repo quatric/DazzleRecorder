@@ -365,6 +365,40 @@ int main(int argc, char **argv)
         result("input scan", "SKIP", "no decoder");
     }
 
+    if (have21 && getenv("DIAG_GPIO")) {
+        /* opt-in: drive each GPIO pin low and high in turn and see whether the decoder wakes up (a pin may enable its
+         * clock or analog supply) or resets (its registers revert). Pins are released again afterwards. */
+        say("== 6c. GPIO pin probe (DIAG_GPIO is set) ==\n");
+        uint16_t dir0 = 0, dat0 = 0;
+        go7007_read_addr(g, 0x3c82, &dir0);
+        go7007_read_addr(g, 0x3c80, &dat0);
+        say("start: direction 0x3c82=%04x, data 0x3c80=%04x\n", dir0, dat0);
+        int woke = 0;
+        for (int pin = 0; pin < 8; pin++) {
+            for (int val = 0; val < 2; val++) {
+                uint16_t dat = (uint16_t)((dat0 & ~(1u << pin)) | ((unsigned)val << pin)), back = 0;
+                go7007_write_addr(g, 0x3c82, (uint16_t)(dir0 | 1u << pin));
+                go7007_write_addr(g, 0x3c80, dat);
+                struct timespec ts = {0, 400 * 1000 * 1000};
+                nanosleep(&ts, NULL);
+                uint8_t a = 0xee, b = 0xee, r85 = 0xee, r87 = 0xee;
+                go7007_read_addr(g, 0x3c80, &back);
+                go7007_i2c_read(g, 0x21, 0x1e, &a);
+                go7007_i2c_read(g, 0x21, 0x1f, &b);
+                go7007_i2c_read(g, 0x21, 0x85, &r85);
+                go7007_i2c_read(g, 0x21, 0x87, &r87);
+                int changed = a || b;
+                woke |= changed;
+                say("  pin %d = %d: pins read %04x, status %02x %02x, regs 0x85=%02x 0x87=%02x%s%s\n", pin, val, back, a, b, r85, r87,
+                    changed ? "   <- status changed" : "", r85 != 0x20 || r87 != 0x01 ? "   <- decoder registers changed (reset?)" : "");
+            }
+            go7007_write_addr(g, 0x3c80, dat0);
+            go7007_write_addr(g, 0x3c82, dir0);
+        }
+        go7007_init_decoder(g); /* in case a pin reset it */
+        result("gpio probe", woke ? "PASS" : "FAIL", woke ? "a pin changed the decoder status: tell me which" : "no pin changed the decoder status");
+    }
+
     say("== 7. encoder start and stream (%d s) ==\n", secs);
     if (!tmpl) {
         result("encoder", "SKIP", "no go7007tv.bin given");
