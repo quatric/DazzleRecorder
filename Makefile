@@ -26,7 +26,7 @@ APP     = $(BUILD)/DazzleRecorder.app
 BUNDLE_FFMPEG ?= 1
 FFMPEG   = $(BUILD)/ffmpeg
 
-all: $(BUILD)/dvc100-capture app $(if $(filter 1,$(BUNDLE_FFMPEG)),$(FFMPEG))
+all: $(BUILD)/dvc100-capture $(BUILD)/go7007-diag app $(if $(filter 1,$(BUNDLE_FFMPEG)),$(FFMPEG))
 
 $(FFMPEG): scripts/build-ffmpeg.sh
 	for a in $(ARCHS); do scripts/build-ffmpeg.sh macos-$$a $(BUILD)/ffmpeg-build/out/ffmpeg-$$a || exit 1; done
@@ -66,7 +66,7 @@ $(BUILD)/go7007-probe: src/go7007_probe.c $(BUILD)/go7007.o $(BUILD)/go7007_fw.o
 $(BUILD)/go7007-capture: src/go7007_capture.c $(BUILD)/go7007.o $(BUILD)/go7007_fw.o $(LIBUSB)
 	$(CC) $(CFLAGS) -I$(V) $^ $(SYSLIBS) -o $@
 
-$(BUILD)/go7007-diag: src/go7007_diag.c $(BUILD)/go7007.o $(BUILD)/go7007_fw.o $(LIBUSB)
+$(BUILD)/go7007-diag: src/go7007_diag.c $(BUILD)/go7007.o $(BUILD)/go7007_fw.o $(BUILD)/mjpeg.o $(LIBUSB)
 	$(CC) $(CFLAGS) -I$(V) $^ $(SYSLIBS) -o $@
 
 $(BUILD)/test_mjpeg: tests/test_mjpeg.c src/mjpeg.c | $(BUILD)

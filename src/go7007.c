@@ -97,6 +97,8 @@ static int read_interrupt(go7007_t *g, int *value, int *data, unsigned timeout_m
     return 0;
 }
 
+int go7007_read_interrupt(go7007_t *g, int *value, int *data, unsigned timeout_ms) { return read_interrupt(g, value, data, timeout_ms); }
+
 int go7007_write_addr(go7007_t *g, uint16_t addr, uint16_t val) { return write_interrupt(g, addr | 0x8000, val); }
 
 int go7007_read_addr(go7007_t *g, uint16_t addr, uint16_t *val)

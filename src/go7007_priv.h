@@ -34,6 +34,17 @@ typedef uint16_t __le16; /* little-endian hosts only: x86 and arm64 */
 #define noinline_for_stack
 #define dev_err(dev, ...) fprintf(stderr, __VA_ARGS__)
 #define GENMASK(h, l) (((~0u) << (l)) & (~0u >> (31 - (h))))
+/* fls(): position of the highest set bit, 1-based, 0 for 0 (libc has it on macOS only) */
+#define fls go7007_fls
+static inline int go7007_fls(unsigned x)
+{
+    int n = 0;
+    while (x) {
+        n++;
+        x >>= 1;
+    }
+    return n;
+}
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #ifndef min
 #define min(a, b) ((a) < (b) ? (a) : (b))

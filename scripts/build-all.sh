@@ -72,6 +72,7 @@ $V/os/threads_posix.c $V/os/linux_usbfs.c $V/os/linux_netlink.c"
   esac
   echo "== $name ($CC)"
   $CC $COMMON $FL $LU $SRC $OSSRC src/capture.c $LIBS $XPLD -o "$OUT/$name/dvc100-capture$ext"
+  $CC $COMMON $FL $LU src/go7007_diag.c src/go7007.c src/go7007_fw.c src/mjpeg.c $LIBS $XPLD -o "$OUT/$name/go7007-diag$ext"
   if [ -f "${GUI%% *}" ]; then
     $CC $COMMON $FL $LU $SRC $OSSRC $GUI $GUILIBS $LIBS $XPLD -o "$OUT/$name/DazzleRecorder$ext"
   fi

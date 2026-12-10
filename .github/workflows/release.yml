@@ -31,7 +31,7 @@ jobs:
       - name: Package
         run: |
           mkdir -p out/stage
-          cp -R "build/DazzleRecorder.app" build/dvc100-capture build/ffmpeg resources/licenses out/stage/
+          cp -R "build/DazzleRecorder.app" build/dvc100-capture build/go7007-diag build/ffmpeg resources/licenses out/stage/
           ditto -c -k --keepParent "build/DazzleRecorder.app" out/DazzleRecorder-macos-universal-app.zip
           tar -C out/stage -czf out/DazzleRecorder-macos-universal.tar.gz .
           rm -rf out/stage

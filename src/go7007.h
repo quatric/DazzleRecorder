@@ -23,6 +23,9 @@ void go7007_close(go7007_t *g);
  * "WISGO7007FW" header included). Returns 0 once the encoder answers 0x5a5a. */
 int go7007_boot(go7007_t *g, const uint8_t *image, size_t len);
 
+/* One 4-byte interrupt from endpoint 0x84 (value is the event code, data its argument). */
+int go7007_read_interrupt(go7007_t *g, int *value, int *data, unsigned timeout_ms);
+
 /* GO7007 registers over the HPI interrupt channel. */
 int go7007_write_addr(go7007_t *g, uint16_t addr, uint16_t val);
 int go7007_read_addr(go7007_t *g, uint16_t addr, uint16_t *val);

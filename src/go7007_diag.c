@@ -1,12 +1,14 @@
 /* go7007-diag: staged self-test for a silver Dazzle DVC170 (WIS GO7007SB). Every stage prints PASS / FAIL /
  * SKIP, and the whole run is also written to a report file that can be sent back for analysis.
  *
- *   go7007-diag go7007fw.bin [go7007tv.bin] [seconds] [report.txt]
+ *   go7007-diag [seconds [report.txt]]
  *
- * Without go7007tv.bin the encoder stages are skipped. Run it ONCE per plug-in: after any run (even a failed
+ * It uses the firmware built into the apps. Run it ONCE per plug-in: after any run (even a failed
  * one) unplug the device, wait a few seconds and plug it in again. Plug a video source into the composite
  * input first (colour bars, a camera, a VCR with a tape playing) so that the signal stage means something. */
 #include "go7007.h"
+#include "go7007_blobs.h"
+#include "mjpeg.h"
 
 #include <libusb.h>
 #include <stdarg.h>
@@ -56,6 +58,49 @@ static uint8_t *load(const char *path, size_t *len)
     *len = b ? fread(b, 1, 1 << 20, f) : 0;
     fclose(f);
     return *len ? b : NULL;
+}
+
+/* the decoding half of the app path: every JPEG the stream parser delivers goes through the real decoder */
+static struct {
+    mjpeg_t *mj;
+    unsigned frames, ok, bad;
+    int w, h;
+    unsigned meany;
+    int saved;
+    size_t minlen, maxlen;
+} fs;
+
+static void on_frame(void *ctx, const uint8_t *jpeg, size_t len)
+{
+    (void)ctx;
+    fs.frames++;
+    if (!fs.minlen || len < fs.minlen)
+        fs.minlen = len;
+    if (len > fs.maxlen)
+        fs.maxlen = len;
+    if (!fs.saved) {
+        fs.saved = 1;
+        FILE *f = fopen("go7007-frame.jpg", "wb");
+        if (f) {
+            fwrite(jpeg, 1, len, f);
+            fclose(f);
+        }
+    }
+    int w, h;
+    const uint8_t *yuyv;
+    if (mjpeg_decode_yuyv(fs.mj, jpeg, len, &w, &h, &yuyv)) {
+        fs.bad++;
+        return;
+    }
+    if (!fs.ok) {
+        unsigned long sum = 0;
+        for (long i = 0; i < (long)((w + 1) & ~1) * h; i++)
+            sum += yuyv[i * 2];
+        fs.meany = (unsigned)(sum / ((unsigned long)((w + 1) & ~1) * h));
+    }
+    fs.ok++;
+    fs.w = w;
+    fs.h = h;
 }
 
 static void hexdump(const uint8_t *b, size_t n)
@@ -133,31 +178,25 @@ static const char *describe(int r)
 
 int main(int argc, char **argv)
 {
-    if (argc < 2 || argc > 5) {
-        fprintf(stderr, "usage: go7007-diag go7007fw.bin [go7007tv.bin] [seconds] [report.txt]\n");
+    if (argc > 3 || (argc > 1 && atoi(argv[1]) < 1)) {
+        fprintf(stderr, "usage: go7007-diag [seconds [report.txt]]\n");
         return 2;
     }
-    const char *repname = argc > 4 ? argv[4] : "go7007-diag-report.txt";
-    int secs = argc > 3 ? atoi(argv[3]) : 5;
-    if (secs < 1)
-        secs = 5;
+    int secs = argc > 1 ? atoi(argv[1]) : 5;
+    const char *repname = argc > 2 ? argv[2] : "go7007-diag-report.txt";
     rep = fopen(repname, "w");
+#ifdef _WIN32
+    _putenv("GO7007_DEBUG=1");
+#else
     setenv("GO7007_DEBUG", "1", 1);
-    say("go7007-diag (DVC170 staged self-test)\n");
+#endif
+    say("go7007-diag (DVC170 staged self-test, DazzleRecorder %s)\n", APP_VERSION);
     say("report file: %s\n\n", rep ? repname : "(cannot write)");
 
-    size_t bl = 0, tl = 0;
-    uint8_t *boot = load(argv[1], &bl), *tmpl = argc > 2 ? load(argv[2], &tl) : NULL;
-    if (!boot || bl < 16 || memcmp(boot, "WISGO7007FW", 11)) {
-        say("cannot use %s as the boot image (missing, or no WISGO7007FW header)\n", argv[1]);
-        return 2;
-    }
-    say("boot image %s: %zu bytes\n", argv[1], bl);
-    if (argc > 2 && !tmpl)
-        say("cannot read %s: encoder stages will be skipped\n", argv[2]);
-    else if (tmpl)
-        say("encode template %s: %zu bytes\n", argv[2], tl);
-    say("\n");
+    /* the same firmware the apps use */
+    const uint8_t *boot = go7007_boot_image, *tmpl = go7007_encode_template;
+    size_t bl = go7007_boot_image_len, tl = go7007_encode_template_len;
+    say("built-in boot image: %zu bytes, encode template: %zu bytes\n\n", bl, tl);
 
     say("== 1. USB enumeration ==\n");
     if (!stage_usb())
@@ -260,6 +299,17 @@ int main(int argc, char **argv)
             result("encoder start", "FAIL", libusb_strerror(r));
         } else {
             result("encoder start", "PASS", "");
+            say("interrupts from the encoder after start (event, data):");
+            for (int k = 0; k < 16; k++) {
+                int iv, id;
+                if (go7007_read_interrupt(g, &iv, &id, k ? 300 : 800))
+                    break;
+                say(" (%04x,%04x)", iv, id);
+            }
+            say("\n");
+            fs.mj = mjpeg_new();
+            FILE *dump = fopen("go7007-stream.bin", "wb");
+            size_t dumped = 0;
             static uint8_t buf[16384], abuf[4096], first[256];
             size_t nfirst = 0;
             unsigned long raw = 0, audio = 0, reads = 0, timeouts = 0;
@@ -279,6 +329,11 @@ int main(int argc, char **argv)
                         nfirst += c;
                     }
                     raw += (unsigned long)got;
+                    if (dump && dumped < (4u << 20)) {
+                        fwrite(buf, 1, (size_t)got, dump);
+                        dumped += (size_t)got;
+                    }
+                    go7007_feed(g, buf, (size_t)got, on_frame, NULL);
                 } else if (lastr == LIBUSB_ERROR_TIMEOUT) {
                     timeouts++;
                 } else if (lastr) {
@@ -292,15 +347,22 @@ int main(int argc, char **argv)
                 say("first %zu video bytes (a JPEG frame starts ff d8):\n", nfirst);
                 hexdump(first, nfirst);
             }
+            if (dump)
+                fclose(dump);
+            say("stream parser: %u frames (%zu-%zu bytes), decoder: %u ok, %u failed", fs.frames, fs.minlen, fs.maxlen,
+                fs.ok, fs.bad);
+            if (fs.ok)
+                say(", picture %dx%d, mean luma %u (16 = black, 235 = white)", fs.w, fs.h, fs.meany);
+            say("\nfiles written for the report: go7007-stream.bin (raw video endpoint, up to 4 MB), go7007-frame.jpg\n");
+            mjpeg_free(fs.mj);
             if (!raw)
                 result("video stream", "FAIL", "the encoder started but sent no data on endpoint 0x86");
-            else {
-                int jpeg = 0;
-                for (size_t i = 0; i + 1 < nfirst; i++)
-                    jpeg |= first[i] == 0xff && first[i + 1] == 0xd8;
-                result("video stream", jpeg ? "PASS" : "FAIL",
-                       jpeg ? "" : "data arrives, but no JPEG start (ff d8) in the first bytes: send the report");
-            }
+            else if (!fs.frames)
+                result("video stream", "FAIL", "data arrives, but the parser found no JPEG frame: send go7007-stream.bin");
+            else if (!fs.ok)
+                result("video stream", "FAIL", "frames found, but the decoder rejects them: send go7007-frame.jpg");
+            else
+                result("video stream", "PASS", "");
         }
     }
     (void)dec_ok;
@@ -312,7 +374,7 @@ summary:
     say("== summary ==\n");
     for (int i = 0; i < nstage; i++)
         say("  %-4s %s\n", stage_res[i], stage_name[i]);
-    say("\n%s\n", nfail ? "Some stages failed. Unplug the device, wait 5 seconds, plug it in, and send the report file (and tell which\n"
+    say("\n%s\n", nfail ? "Some stages failed. Unplug the device, wait 5 seconds, plug it in, and send the report file, go7007-stream.bin and go7007-frame.jpg if they exist (and tell which\n"
                          "operating system and which USB port or hub this was)."
                        : "All stages passed.");
     if (rep)
