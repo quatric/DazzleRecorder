@@ -399,6 +399,34 @@ int main(int argc, char **argv)
         result("gpio probe", woke ? "PASS" : "FAIL", woke ? "a pin changed the decoder status: tell me which" : "no pin changed the decoder status");
     }
 
+    if (have21 && getenv("DIAG_EZGPIO")) {
+        /* opt-in: the EZ-USB bridge has its own GPIO pins (Linux go7007-usb.c reads them with vendor request 0x41 and
+         * sets them with 0x40, value 0x7f02, on the PX-TV402U). One of them may power the decoder here. A request the
+         * firmware does not know can hang the device until it is replugged. */
+        say("== 6d. EZ-USB GPIO probe (DIAG_EZGPIO is set) ==\n");
+        uint8_t rb[3] = {0xee, 0xee, 0xee};
+        int n = go7007_vendor(g, 0x41, 0, 0, rb, 3, 1);
+        say("vendor 0x41 read: %d bytes: %02x %02x %02x\n", n, rb[0], rb[1], rb[2]);
+        static const int vals[] = {0x7f00, 0x7f01, 0x7f02, 0x7f04, 0x7f08, 0x7f10, 0x7f20, 0x7f40, 0x7f7f, 0x7f00};
+        int woke = 0;
+        for (size_t k = 0; n >= 0 && k < sizeof vals / sizeof *vals; k++) {
+            int w = go7007_vendor(g, 0x40, vals[k], 0, NULL, 0, 0);
+            struct timespec ts = {0, 400 * 1000 * 1000};
+            nanosleep(&ts, NULL);
+            uint8_t a = 0xee, b = 0xee, r85 = 0xee;
+            rb[0] = rb[1] = rb[2] = 0xee;
+            int rn = go7007_vendor(g, 0x41, 0, 0, rb, 3, 1);
+            go7007_i2c_read(g, 0x21, 0x1e, &a);
+            go7007_i2c_read(g, 0x21, 0x1f, &b);
+            go7007_i2c_read(g, 0x21, 0x85, &r85);
+            woke |= a || b;
+            say("  write 0x40 value %04x: result %d, read back %d bytes %02x %02x %02x, status %02x %02x, reg 0x85=%02x%s\n", vals[k], w, rn,
+                rb[0], rb[1], rb[2], a, b, r85, a || b ? "   <- status changed" : "");
+        }
+        result("ez-usb gpio probe", n < 0 ? "SKIP" : woke ? "PASS" : "FAIL",
+               n < 0 ? "the bridge does not know request 0x41" : woke ? "a setting changed the decoder status: tell me which" : "no setting changed the decoder status");
+    }
+
     say("== 7. encoder start and stream (%d s) ==\n", secs);
     if (!tmpl) {
         result("encoder", "SKIP", "no go7007tv.bin given");

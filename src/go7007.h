@@ -23,6 +23,9 @@ void go7007_close(go7007_t *g);
  * "WISGO7007FW" header included). Returns 0 once the encoder answers 0x5a5a. */
 int go7007_boot(go7007_t *g, const uint8_t *image, size_t len);
 
+/* A raw vendor control request on endpoint 0, for diagnostics (returns the byte count or a libusb error). */
+int go7007_vendor(go7007_t *g, int req, int value, int index, void *buf, int len, int in);
+
 /* One 4-byte interrupt from endpoint 0x84 (value is the event code, data its argument). */
 int go7007_read_interrupt(go7007_t *g, int *value, int *data, unsigned timeout_ms);
 

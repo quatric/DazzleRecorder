@@ -64,6 +64,11 @@ static int vendor(go7007_t *g, int req, int value, int index, void *buf, int len
                                    (uint16_t)len, CTRL_TIMEOUT_MS);
 }
 
+int go7007_vendor(go7007_t *g, int req, int value, int index, void *buf, int len, int in)
+{
+    return vendor(g, req, value, index, buf, len, in);
+}
+
 /* Write an interrupt: "addr" selects the command, "data" is its argument (go7007_write_interrupt). */
 static int write_interrupt(go7007_t *g, int addr, int data)
 {
