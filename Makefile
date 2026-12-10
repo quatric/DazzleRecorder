@@ -43,7 +43,15 @@ $(LIBUSB): $(LUSRC) $(V)/config/macos/config.h | $(BUILD)
 	    $(CC) $(LUFLAGS) -I$(CURDIR)/$(V) -I$(CURDIR)/$(V)/config/macos -c $(CURDIR)/$$f || exit 1; done
 	rm -f $@ && ar rcs $@ $(BUILD)/libusb/*.o
 
-$(BUILD)/dvc100.o: src/dvc100.c src/dvc100.h src/sysaudio.h src/em2828x_tables.h | $(BUILD)
+DVC170OBJ = $(BUILD)/dvc170.o $(BUILD)/go7007.o $(BUILD)/go7007_fw.o $(BUILD)/mjpeg.o
+
+$(BUILD)/dvc170.o: src/dvc170.c src/dvc170.h src/go7007.h src/go7007_blobs.h src/mjpeg.h | $(BUILD)
+	$(CC) $(CFLAGS) -I$(V) -c $< -o $@
+
+$(BUILD)/mjpeg.o: src/mjpeg.c src/mjpeg.h | $(BUILD)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/dvc100.o: src/dvc100.c src/dvc100.h src/dvc170.h src/sysaudio.h src/em2828x_tables.h | $(BUILD)
 	$(CC) $(CFLAGS) -I$(V) -c $< -o $@
 
 $(BUILD)/go7007.o: src/go7007.c src/go7007.h src/go7007_saa7115.h | $(BUILD)
@@ -60,6 +68,9 @@ $(BUILD)/go7007-capture: src/go7007_capture.c $(BUILD)/go7007.o $(BUILD)/go7007_
 
 $(BUILD)/go7007-diag: src/go7007_diag.c $(BUILD)/go7007.o $(BUILD)/go7007_fw.o $(LIBUSB)
 	$(CC) $(CFLAGS) -I$(V) $^ $(SYSLIBS) -o $@
+
+$(BUILD)/test_mjpeg: tests/test_mjpeg.c src/mjpeg.c | $(BUILD)
+	$(CC) $(CFLAGS) $^ -o $@
 
 $(BUILD)/test_go7007: tests/test_go7007.c $(BUILD)/go7007.o $(BUILD)/go7007_fw.o $(LIBUSB)
 	$(CC) $(CFLAGS) -I$(V) $^ $(SYSLIBS) -o $@
@@ -82,10 +93,10 @@ $(BUILD)/updater_mac.o: src/updater_mac.m src/updater.h Makefile | $(BUILD)
 $(BUILD)/updater.o: src/updater.c src/updater.h Makefile | $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(BUILD)/dvc100-capture: src/capture.c $(BUILD)/dvc100.o $(BUILD)/sysaudio.o $(BUILD)/audio_coreaudio.o $(BUILD)/recorder.o $(BUILD)/cc608.o $(LIBUSB)
+$(BUILD)/dvc100-capture: src/capture.c $(BUILD)/dvc100.o $(DVC170OBJ) $(BUILD)/sysaudio.o $(BUILD)/audio_coreaudio.o $(BUILD)/recorder.o $(BUILD)/cc608.o $(LIBUSB)
 	$(CC) $(CFLAGS) $^ $(SYSLIBS) -o $@
 
-$(BUILD)/dazzle-capture-app: src/viewer.m $(BUILD)/updater.o $(BUILD)/updater_mac.o $(BUILD)/dvc100.o $(BUILD)/sysaudio.o $(BUILD)/audio_coreaudio.o $(BUILD)/recorder.o $(BUILD)/cc608.o $(LIBUSB)
+$(BUILD)/dazzle-capture-app: src/viewer.m $(BUILD)/updater.o $(BUILD)/updater_mac.o $(BUILD)/dvc100.o $(DVC170OBJ) $(BUILD)/sysaudio.o $(BUILD)/audio_coreaudio.o $(BUILD)/recorder.o $(BUILD)/cc608.o $(LIBUSB)
 	$(CC) $(CFLAGS) -fobjc-arc -c src/viewer.m -o $(BUILD)/viewer.o
 	$(CC) $(CFLAGS) $(BUILD)/viewer.o $(filter-out src/viewer.m,$^) $(SYSLIBS) \
 	    -framework Cocoa -framework AVFoundation -framework CoreMedia -framework CoreVideo \
@@ -108,7 +119,7 @@ app: $(BUILD)/dazzle-capture-app resources/Info.plist resources/AppIcon.icns $(i
 	    mkdir -p "$(APP)/Contents/Resources/licenses" && cp resources/licenses/* "$(APP)/Contents/Resources/licenses/"; fi
 	codesign --force --sign - "$(APP)"
 
-$(BUILD)/test_assembler: tests/test_assembler.c src/dvc100.c src/sysaudio.c src/audio_coreaudio.c $(LIBUSB)
+$(BUILD)/test_assembler: tests/test_assembler.c src/dvc100.c src/dvc170.c src/mjpeg.c src/go7007.c src/go7007_fw.c src/sysaudio.c src/audio_coreaudio.c $(LIBUSB)
 	$(CC) $(CFLAGS) -I$(V) $^ $(SYSLIBS) -o $@
 
 $(BUILD)/test_cc608: tests/test_cc608.c src/cc608.c | $(BUILD)
@@ -117,11 +128,12 @@ $(BUILD)/test_cc608: tests/test_cc608.c src/cc608.c | $(BUILD)
 $(BUILD)/test_updater: tests/test_updater.c src/updater.c | $(BUILD)
 	$(CC) $(CFLAGS) $^ -o $@
 
-test: $(BUILD)/test_assembler $(BUILD)/test_cc608 $(BUILD)/test_updater $(BUILD)/test_go7007
+test: $(BUILD)/test_assembler $(BUILD)/test_cc608 $(BUILD)/test_updater $(BUILD)/test_go7007 $(BUILD)/test_mjpeg
 	$(BUILD)/test_assembler
 	$(BUILD)/test_cc608
 	$(BUILD)/test_updater
 	$(BUILD)/test_go7007
+	$(BUILD)/test_mjpeg tests/data
 
 install: all
 	install -d $(PREFIX)/bin

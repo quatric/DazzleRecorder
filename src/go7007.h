@@ -39,6 +39,12 @@ int go7007_read_audio(go7007_t *g, uint8_t *buf, int len, int *got, unsigned tim
 /* Program the SAA7115 (7-bit I2C 0x21) for NTSC composite, 720x480, 48 kHz audio clock. */
 int go7007_init_decoder(go7007_t *g);
 
+/* Composite (0) or S-Video (1) input, picture controls (0 brightness, 1 contrast, 2 hue, 3 saturation; 0-255,
+ * 128 = default) and the decoder's status byte 0x1f. */
+int go7007_set_input(go7007_t *g, int svideo);
+int go7007_set_picture(go7007_t *g, int which, int v);
+int go7007_decoder_status(go7007_t *g, uint8_t *status);
+
 /* Build the 720x480 NTSC MJPEG encode firmware from the template (go7007tv.bin from linux-firmware)
  * and send it. The encoder then streams on endpoint 0x86 until go7007_boot() resets it. */
 int go7007_start(go7007_t *g, const uint8_t *tmpl, size_t tmpl_len);

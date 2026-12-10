@@ -57,13 +57,27 @@ int main(int argc, char **argv)
     uint8_t s1e = 0, s1f = 0;
     go7007_i2c_read(g, 0x21, 0x1e, &s1e);
     go7007_i2c_read(g, 0x21, 0x1f, &s1f);
-    printf("decoder status 0x1e=%02x 0x1f=%02x (bit 6 of 0x1f set = signal locked)\n", s1e, s1f);
+    printf("decoder status 0x1e=%02x 0x1f=%02x (bit 6 of 0x1f clear = signal locked)\n", s1e, s1f);
+    {   /* read back what the decoder setup should have written: 02=00 09=53 80=20 83=01 85=20 87=01 */
+        static const uint8_t regs[] = {0x02, 0x09, 0x80, 0x83, 0x85, 0x87, 0x88, 0xcc, 0xcd, 0xce, 0xcf};
+        printf("decoder readback:");
+        for (size_t i = 0; i < sizeof regs; i++) {
+            uint8_t v = 0xee;
+            go7007_i2c_read(g, 0x21, regs[i], &v);
+            printf(" %02x=%02x", regs[i], v);
+        }
+        putchar('\n');
+    }
     STEP(go7007_start(g, tmpl, tl), "start encoder");
     puts("encoding");
     static uint8_t buf[16384];
     time_t end = time(NULL) + secs;
-    unsigned long raw = 0;
+    unsigned long raw = 0, audio = 0;
+    static uint8_t abuf[4096];
     while (!stop && time(NULL) < end) {
+        int ag = 0;
+        go7007_read_audio(g, abuf, sizeof abuf, &ag, 50); /* is anything flowing on the audio endpoint? */
+        audio += (unsigned long)ag;
         int got = 0, r = go7007_read_video(g, buf, sizeof buf, &got, 1000);
         if (got > 0) {
             raw += (unsigned long)got;
@@ -73,6 +87,7 @@ int main(int argc, char **argv)
             break;
         }
     }
+    printf("audio endpoint: %lu bytes\n", audio);
     printf("%lu bytes read, %u frames, %zu JPEG bytes written\n", raw, sink.frames, sink.bytes);
     go7007_boot(g, boot, bl); /* resets the encoder, the only way to stop it */
     go7007_close(g);

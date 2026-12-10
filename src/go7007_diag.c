@@ -238,10 +238,10 @@ int main(int argc, char **argv)
         uint8_t s1e = 0, s1f = 0;
         go7007_i2c_read(g, 0x21, 0x1e, &s1e);
         go7007_i2c_read(g, 0x21, 0x1f, &s1f);
-        say("status 0x1e=%02x 0x1f=%02x   bit 6 of 0x1f = signal locked, bit 5 = 60 Hz (NTSC) vs 50 Hz (PAL)\n", s1e, s1f);
-        say("lock: %s, standard: %s, colour burst: %s\n", s1f & 0x40 ? "yes" : "NO", s1f & 0x20 ? "60 Hz" : "50 Hz",
+        say("status 0x1e=%02x 0x1f=%02x   bit 6 of 0x1f clear = horizontal lock, bit 5 set = 60 Hz (NTSC), clear = 50 Hz (PAL)\n", s1e, s1f);
+        say("lock: %s, standard: %s, colour burst: %s\n", s1f & 0x40 ? "NO" : "yes", s1f & 0x20 ? "60 Hz" : "50 Hz",
             s1f & 0x01 ? "yes" : "no");
-        if (!(s1f & 0x40))
+        if (s1f & 0x40)
             result("video signal", "FAIL", "decoder does not lock: nothing on the composite input, wrong input, or no sync. The encoder test below still runs");
         else if (!(s1f & 0x20))
             result("video signal", "FAIL", "PAL (50 Hz) source: the encoder here is NTSC only");

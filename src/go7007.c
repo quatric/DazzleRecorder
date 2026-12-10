@@ -5,7 +5,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <unistd.h>
+#endif
 
 #define EP_FW_OUT   0x02
 #define EP_INTR_IN  0x84
@@ -45,7 +49,14 @@ struct go7007 {
 
 int go7007_build_mjpeg_ntsc(const uint8_t *tmpl, size_t tmpl_len, uint8_t **fw, int *fwlen); /* go7007_fw.c */
 
-static void msleep(int ms) { usleep((useconds_t)ms * 1000); }
+static void msleep(int ms)
+{
+#ifdef _WIN32
+    Sleep((DWORD)ms);
+#else
+    usleep((useconds_t)ms * 1000);
+#endif
+}
 
 static int vendor(go7007_t *g, int req, int value, int index, void *buf, int len, int in)
 {
@@ -255,6 +266,30 @@ int go7007_init_decoder(go7007_t *g)
         return r;
     return dw(g, 0x87, 0x01);
 }
+
+int go7007_set_input(go7007_t *g, int svideo)
+{
+    /* saa711x_s_routing: analog mode 0 = composite on AI11, 6 = S-Video; the chroma trap is bypassed for S-Video */
+    int r = rmw(g, 0x02, 0xf0, svideo ? 6 : 0);
+    return r ? r : rmw(g, 0x09, 0x7f, svideo ? 0x80 : 0);
+}
+
+static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+/* which: 0 brightness, 1 contrast, 2 hue, 3 saturation (0-255, 128 = default), as dvc100 */
+int go7007_set_picture(go7007_t *g, int which, int v)
+{
+    switch (which) {
+    case 0: return dw(g, 0x0a, (uint8_t)clampi(v, 0, 255));
+    case 1: return dw(g, 0x0b, (uint8_t)clampi(v * 0x40 / 128, 0, 127));
+    case 2: return dw(g, 0x0d, (uint8_t)(int8_t)clampi(v - 128, -128, 127));
+    case 3: return dw(g, 0x0c, (uint8_t)clampi(v * 0x40 / 128, 0, 127));
+    }
+    return 0;
+}
+
+/* Decoder status byte 0x1f: bit 6 (HLCK) clear = horizontal lock, bit 5 set = 60 Hz */
+int go7007_decoder_status(go7007_t *g, uint8_t *status) { return dr(g, 0x1f, status); }
 
 int go7007_start(go7007_t *g, const uint8_t *tmpl, size_t tmpl_len)
 {

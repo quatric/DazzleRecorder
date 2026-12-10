@@ -8,6 +8,7 @@
 #include "dvc100.h"
 #include "sysaudio.h"
 #include "known_devices.h"
+#include "dvc170.h"
 
 #include <libusb.h>
 #include <pthread.h>
@@ -134,6 +135,7 @@ struct dvc100 {
     int show_line21;        /* capture window starts at the top, so line 21 (closed captions) is in the picture */
 
     sa_input_t *sys_audio;  /* audio through the OS audio input instead of libusb */
+    dvc170_t *g170;         /* the silver DVC170 (GO7007): everything goes through dvc170.c instead */
 };
 
 const char *dvc100_strerror(int err)
@@ -436,6 +438,20 @@ int dvc100_open(dvc100_t **out, uint16_t vid, uint16_t pid)
 #endif
     if (!dev->h) {
         libusb_exit(dev->ctx);
+        dev->ctx = NULL;
+        if (!found && !vid && !pid) {
+            /* no em28xx box: the silver DVC170 has a different chip and its own driver */
+            int r170 = dvc170_open(&dev->g170);
+            if (r170 == 0) {
+                dev->norm = DVC100_NORM_NTSC;
+                *out = dev;
+                return 0;
+            }
+            if (r170 != DVC100_ERR_NO_DEVICE) {
+                free(dev);
+                return r170;
+            }
+        }
         free(dev);
         return open_failure(found, err);
     }
@@ -459,6 +475,11 @@ void dvc100_close(dvc100_t *dev)
 {
     if (!dev)
         return;
+    if (dev->g170) {
+        dvc170_close(dev->g170);
+        free(dev);
+        return;
+    }
     dvc100_audio_stop(dev);
     dvc100_stop(dev);
     if (dev->h) {
@@ -515,6 +536,8 @@ static int pick_alt_setting(dvc100_t *dev);
 
 int dvc100_set_show_line21(dvc100_t *dev, int on)
 {
+    if (dev->g170)
+        return 0; /* the GO7007 picture always starts at the first active line */
     dev->show_line21 = on != 0;
     if (dev->reg_decoder)
         return 0; /* the black Dazzle's setup always starts at the top */
@@ -524,6 +547,8 @@ int dvc100_set_show_line21(dvc100_t *dev, int on)
 int dvc100_set_input(dvc100_t *dev, dvc100_input_t input)
 {
     dev->input = input;
+    if (dev->g170)
+        return dvc170_set_input(dev->g170, input);
     if (dev->reg_decoder) {
         regdec_input(dev, regdec_in(input));
         return 0;
@@ -546,6 +571,8 @@ static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v;
  * decoder's hue register 0x2484 (embda64 0x14003dd08). */
 int dvc100_set_brightness(dvc100_t *dev, int v)
 {
+    if (dev->g170)
+        return dvc170_set_picture(dev->g170, 0, v);
     if (dev->info.integrated_decoder)
         return wr8(dev, EM_R21_YOFFSET, (uint8_t)(int8_t)clampi(v - 128, -128, 127));
     return dec_wr(dev, 0x0a, (uint8_t)clampi(v, 0, 255));
@@ -553,6 +580,8 @@ int dvc100_set_brightness(dvc100_t *dev, int v)
 
 int dvc100_set_contrast(dvc100_t *dev, int v)
 {
+    if (dev->g170)
+        return dvc170_set_picture(dev->g170, 1, v);
     if (dev->info.integrated_decoder)
         return wr8(dev, EM_R20_YGAIN, (uint8_t)clampi(v * 0x10 / 128, 0, 0x3f));
     return dec_wr(dev, 0x0b, (uint8_t)clampi(v * 0x47 / 128, 0, 127));
@@ -560,6 +589,8 @@ int dvc100_set_contrast(dvc100_t *dev, int v)
 
 int dvc100_set_saturation(dvc100_t *dev, int v)
 {
+    if (dev->g170)
+        return dvc170_set_picture(dev->g170, 3, v);
     if (dev->info.integrated_decoder)
         return wr8(dev, EM_R22_UVGAIN, (uint8_t)clampi(v * 0x10 / 128, 0, 0x3f));
     return dec_wr(dev, 0x0c, (uint8_t)clampi(v * 0x40 / 128, 0, 127));
@@ -567,6 +598,8 @@ int dvc100_set_saturation(dvc100_t *dev, int v)
 
 int dvc100_set_hue(dvc100_t *dev, int v)
 {
+    if (dev->g170)
+        return dvc170_set_picture(dev->g170, 2, v);
     if (dev->reg_decoder)
         return 0;   /* no hue control known for the 0x7a00 decoder */
     if (dev->info.integrated_decoder)
@@ -577,6 +610,8 @@ int dvc100_set_hue(dvc100_t *dev, int v)
 /* the bridge's sharpness register, 0-15; v is 0-255 */
 int dvc100_set_sharpness(dvc100_t *dev, int v)
 {
+    if (dev->g170)
+        return 0;
     return wr8(dev, EM_R25_SHARPNESS, (uint8_t)(clampi(v, 0, 255) * 15 / 255));
 }
 
@@ -1336,6 +1371,11 @@ static int pick_alt_setting(dvc100_t *dev)
 int dvc100_init(dvc100_t *dev, dvc100_input_t input, dvc100_norm_t norm)
 {
     int r;
+    if (dev->g170) {
+        dev->norm = DVC100_NORM_NTSC; /* the encoder is NTSC only for now */
+        dev->input = input;
+        return dvc170_init(dev->g170, input);
+    }
     if ((r = rd8(dev, EM_R0A_CHIPID, &dev->info.chip_id)))
         return r;
     if ((r = rd8(dev, EM_R00_CHIPCFG, &dev->info.chip_cfg)))
@@ -1385,6 +1425,10 @@ int dvc100_init(dvc100_t *dev, dvc100_input_t input, dvc100_norm_t norm)
 
 int dvc100_get_info(dvc100_t *dev, dvc100_info_t *info)
 {
+    if (dev->g170) {
+        dvc170_info(dev->g170, info);
+        return 0;
+    }
     if (dev->info.integrated_decoder) {
         int locked = 0, is50 = 0;
         /* reported in the SAA7113 layout: bit 0 locked, bit 5 60 Hz */
@@ -1607,6 +1651,8 @@ static void video_packet(dvc100_t *dev, const uint8_t *p, size_t len)
 int dvc100_start(dvc100_t *dev, dvc100_frame_cb cb, void *user)
 {
     int r;
+    if (dev->g170)
+        return dvc170_start(dev->g170, cb, user);
     if (dev->video.running)
         return 0;
     dvc100_asm_free(&dev->as);
@@ -1625,6 +1671,10 @@ int dvc100_start(dvc100_t *dev, dvc100_frame_cb cb, void *user)
 
 void dvc100_stop(dvc100_t *dev)
 {
+    if (dev->g170) {
+        dvc170_stop(dev->g170);
+        return;
+    }
     if (!dev->video.running && !dev->video.active)
         return;
     stream_stop(dev, &dev->video);
@@ -1715,6 +1765,8 @@ static int start_system_audio(dvc100_t *dev, dvc100_audio_cb cb, void *user, int
 int dvc100_audio_start(dvc100_t *dev, dvc100_audio_cb cb, void *user, int *rate)
 {
     int alt, psize, fr, r;
+    if (dev->g170)
+        return dvc170_audio_start(dev->g170, cb, user, rate);
     if (dev->audio.running || dev->sys_audio)
         return 0;
     /* Line In selected: never touch the box's own audio interface */
@@ -1749,6 +1801,10 @@ int dvc100_audio_start(dvc100_t *dev, dvc100_audio_cb cb, void *user, int *rate)
 
 void dvc100_audio_stop(dvc100_t *dev)
 {
+    if (dev->g170) {
+        dvc170_audio_stop(dev->g170);
+        return;
+    }
     if (dev->sys_audio) {
         sa_input_stop(dev->sys_audio);
         dev->sys_audio = NULL;
