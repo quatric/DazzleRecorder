@@ -501,6 +501,40 @@ int main(int argc, char **argv)
         }
     }
 
+    if (getenv("DIAG_EZSCAN")) {
+        /* opt-in: with the EZ-USB port in different states, scan the whole I2C bus. A pin may switch which devices
+         * are visible (a second bus, the real decoder behind a switch). Patterns are the port value written. */
+#ifndef _WIN32
+        alarm(280);
+#endif
+        say("== 6f. I2C scan under each EZ-USB port state (DIAG_EZSCAN is set) ==\n");
+        static const int pat[] = {0x7f, 0x7e, 0x7d, 0x7b, 0x77, 0x6f, 0x5f, 0x3f, 0x40, 0x20, 0x00};
+        for (size_t k = 0; k < sizeof pat / sizeof *pat; k++) {
+            go7007_vendor(g, 0x40, 0x7f00 | pat[k], 0, NULL, 0, 0);
+            struct timespec ts = {0, 300 * 1000 * 1000};
+            nanosleep(&ts, NULL);
+            say("  port %02x:", pat[k]);
+            int errs = 0, found = 0;
+            for (int a = 0x08; a < 0x78 && errs < 3; a++) {
+                uint8_t v = 0xee;
+                int r = go7007_i2c_read(g, (uint8_t)a, 0x00, &v);
+                if (r) {
+                    errs++;
+                    continue;
+                }
+                errs = 0;
+                if (v != 0xff) {
+                    say(" 0x%02x=%02x", a, v);
+                    found++;
+                }
+            }
+            say("%s%s\n", errs >= 3 ? "  (bus not answering, stopped)" : "", !found && errs < 3 ? "  (nothing)" : "");
+        }
+        go7007_vendor(g, 0x40, 0x7f7f, 0, NULL, 0, 0);
+        go7007_init_decoder(g);
+        result("i2c scan per port state", "PASS", "see the lines above: any address that is not 0x21 is new");
+    }
+
     say("== 7. encoder start and stream (%d s) ==\n", secs);
     if (!tmpl) {
         result("encoder", "SKIP", "no go7007tv.bin given");
