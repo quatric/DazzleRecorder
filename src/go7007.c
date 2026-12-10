@@ -276,6 +276,13 @@ int go7007_set_input(go7007_t *g, int svideo)
     return r ? r : rmw(g, 0x09, 0x7f, svideo ? 0x80 : 0);
 }
 
+/* SAA7115 analog input mode 0-9 (register 0x02): 0-5 composite on AI11-AI14.., 6-9 S-Video pairs */
+int go7007_set_input_mode(go7007_t *g, int mode)
+{
+    int r = rmw(g, 0x02, 0xf0, (uint8_t)(mode & 15));
+    return r ? r : rmw(g, 0x09, 0x7f, mode >= 6 ? 0x80 : 0);
+}
+
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 /* which: 0 brightness, 1 contrast, 2 hue, 3 saturation (0-255, 128 = default), as dvc100 */

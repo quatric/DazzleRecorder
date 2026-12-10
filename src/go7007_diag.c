@@ -49,17 +49,6 @@ static void result(const char *name, const char *res, const char *why)
         nfail++;
 }
 
-static uint8_t *load(const char *path, size_t *len)
-{
-    FILE *f = fopen(path, "rb");
-    if (!f)
-        return NULL;
-    uint8_t *b = malloc(1 << 20);
-    *len = b ? fread(b, 1, 1 << 20, f) : 0;
-    fclose(f);
-    return *len ? b : NULL;
-}
-
 /* the decoding half of the app path: every JPEG the stream parser delivers goes through the real decoder */
 static struct {
     mjpeg_t *mj;
@@ -278,6 +267,8 @@ int main(int argc, char **argv)
         go7007_i2c_read(g, 0x21, 0x1e, &s1e);
         go7007_i2c_read(g, 0x21, 0x1f, &s1f);
         say("status 0x1e=%02x 0x1f=%02x   bit 6 of 0x1f clear = horizontal lock, bit 5 set = 60 Hz (NTSC), clear = 50 Hz (PAL)\n", s1e, s1f);
+        if (!s1e && !s1f)
+            say("both status bytes read 00: the decoder sees nothing at all (no source on the input, or the wrong input)\n");
         say("lock: %s, standard: %s, colour burst: %s\n", s1f & 0x40 ? "NO" : "yes", s1f & 0x20 ? "60 Hz" : "50 Hz",
             s1f & 0x01 ? "yes" : "no");
         if (s1f & 0x40)
@@ -288,6 +279,34 @@ int main(int argc, char **argv)
             result("video signal", "PASS", "");
     } else {
         result("video signal", "SKIP", "no decoder");
+    }
+
+    say("== 6b. input scan (which decoder input sees a picture) ==\n");
+    if (have21) {
+        say("mode: status 0x1e 0x1f (lock = bit 6 of 0x1f clear, burst = bit 0 set, 60 Hz = bit 5 set)\n");
+        int best = -1;
+        for (int mode = 0; mode < 10; mode++) {
+            uint8_t a = 0xee, b = 0xee;
+            go7007_set_input_mode(g, mode);
+            for (int k = 0; k < 6; k++) { /* give the decoder time to lock, keep the last reading */
+                struct timespec ts = {0, 100 * 1000 * 1000};
+                nanosleep(&ts, NULL);
+                go7007_i2c_read(g, 0x21, 0x1e, &a);
+                go7007_i2c_read(g, 0x21, 0x1f, &b);
+            }
+            int live = !(b & 0x40) && (b & 0x01);
+            say("  %d (%s%d): %02x %02x%s\n", mode, mode < 6 ? "composite AI1" : "S-Video pair ", mode < 6 ? mode + 1 : mode - 5, a, b,
+                live ? "   <- picture" : "");
+            if (live && best < 0)
+                best = mode;
+        }
+        go7007_set_input_mode(g, 0);
+        if (best >= 0)
+            result("input scan", "PASS", best ? "a picture is on a mode other than 0: the apps use mode 0, tell me which" : "");
+        else
+            result("input scan", "FAIL", "no input mode shows a picture: no source connected, a dead jack, or the signal is not NTSC/PAL");
+    } else {
+        result("input scan", "SKIP", "no decoder");
     }
 
     say("== 7. encoder start and stream (%d s) ==\n", secs);
@@ -356,7 +375,7 @@ int main(int argc, char **argv)
             say("\nfiles written for the report: go7007-stream.bin (raw video endpoint, up to 4 MB), go7007-frame.jpg\n");
             mjpeg_free(fs.mj);
             if (!raw)
-                result("video stream", "FAIL", "the encoder started but sent no data on endpoint 0x86");
+                result("video stream", "FAIL", "the encoder started but sent no data on endpoint 0x86 (it normally waits for a video signal: check the input scan above)");
             else if (!fs.frames)
                 result("video stream", "FAIL", "data arrives, but the parser found no JPEG frame: send go7007-stream.bin");
             else if (!fs.ok)
