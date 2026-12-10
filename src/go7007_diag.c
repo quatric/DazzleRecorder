@@ -183,8 +183,8 @@ static void on_alarm(int sig)
 
 int main(int argc, char **argv)
 {
-    if (argc > 3 || (argc > 1 && atoi(argv[1]) < 1)) {
-        fprintf(stderr, "usage: go7007-diag [seconds [report.txt]]\n");
+    if (argc > 5 || (argc > 1 && atoi(argv[1]) < 1)) {
+        fprintf(stderr, "usage: go7007-diag [seconds [report.txt [go7007fw.bin [go7007tv.bin]]]]\n");
         return 2;
     }
     int secs = argc > 1 ? atoi(argv[1]) : 5;
@@ -205,7 +205,24 @@ int main(int argc, char **argv)
     /* the same firmware the apps use */
     const uint8_t *boot = go7007_boot_image, *tmpl = go7007_encode_template;
     size_t bl = go7007_boot_image_len, tl = go7007_encode_template_len;
-    say("built-in boot image: %zu bytes, encode template: %zu bytes\n\n", bl, tl);
+    /* optional files replace the built-in ones, e.g. the boot image of the Windows driver */
+    for (int k = 3; k < argc && k < 5; k++) {
+        FILE *f = fopen(argv[k], "rb");
+        uint8_t *b = malloc(1 << 20);
+        size_t n = f && b ? fread(b, 1, 1 << 20, f) : 0;
+        if (f)
+            fclose(f);
+        if (!n) {
+            say("cannot read %s\n", argv[k]);
+            return 2;
+        }
+        if (k == 3)
+            boot = b, bl = n;
+        else
+            tmpl = b, tl = n;
+        say("using %s instead of the built-in %s\n", argv[k], k == 3 ? "boot image" : "encode template");
+    }
+    say("boot image: %zu bytes, encode template: %zu bytes\n\n", bl, tl);
 
     say("== 1. USB enumeration ==\n");
     if (!stage_usb())
