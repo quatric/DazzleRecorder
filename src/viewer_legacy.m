@@ -51,15 +51,15 @@ static app_t *g_app;
 
 /* recording formats offered on this CPU, the first is the default */
 #ifdef __ppc__
-static const int kFormats[] = { REC_DV, REC_MPEG2 };
+static const int kFormats[] = { REC_DV, REC_MPEG2, REC_UTVIDEO };
 #else
-static const int kFormats[] = { REC_MPEG2, REC_H264, REC_DV };
+static const int kFormats[] = { REC_MPEG2, REC_H264, REC_DV, REC_UTVIDEO };
 #endif
 #define NFORMATS ((int)(sizeof(kFormats) / sizeof(kFormats[0])))
 
 static NSString *format_name(int codec)
 {
-    return codec == REC_DV ? @"DV" : codec == REC_H264 ? @"H.264" : @"MPEG-2";
+    return codec == REC_UTVIDEO ? @"Lossless (Ut Video)" : codec == REC_DV ? @"DV" : codec == REC_H264 ? @"H.264" : @"MPEG-2";
 }
 
 /* ---- preview ---- */
@@ -348,6 +348,8 @@ static void rec_done(void *user, int ok, const char *path);
     [_quality removeAllItems];
     if (codec == REC_DV) {
         [_quality addItemWithTitle:@"25 Mbit/s (DV)"];
+    } else if (codec == REC_UTVIDEO) {
+        [_quality addItemWithTitle:@"About 90 Mbit/s"];
     } else if (codec == REC_H264) {
         int i;
         for (i = 0; i < REC_H264_LEVELS; i++)
@@ -357,8 +359,8 @@ static void rec_done(void *user, int ok, const char *path);
                                                                @"Maximum (9.5 Mbit/s)", nil]];
     }
     int qmax = codec == REC_H264 ? REC_H264_LEVELS - 1 : 2;
-    [_quality selectItemAtIndex:codec == REC_DV ? 0 : q < 0 ? 0 : q > qmax ? qmax : q];
-    [_quality setEnabled:codec != REC_DV && !app_is_recording(g_app)];
+    [_quality selectItemAtIndex:codec == REC_DV || codec == REC_UTVIDEO ? 0 : q < 0 ? 0 : q > qmax ? qmax : q];
+    [_quality setEnabled:codec != REC_DV && codec != REC_UTVIDEO && !app_is_recording(g_app)];
 }
 
 /* sizes a control to its content, with a few points spare (text measured exactly can lose its last letter) */
@@ -883,7 +885,7 @@ static float place_row(NSArray *views, float x, float y, float h, float gap)
 - (void)qualityChanged:(id)sender
 {
     (void)sender;
-    if ([self selectedCodec] != REC_DV)
+    if ([self selectedCodec] != REC_DV && [self selectedCodec] != REC_UTVIDEO)
         [[self ud] setInteger:[_quality indexOfSelectedItem] forKey:@"quality"];
 }
 
@@ -965,7 +967,7 @@ static float place_row(NSArray *views, float x, float y, float h, float gap)
     [_format setEnabled:on];
     [_folderButton setEnabled:on];
     [_audio setEnabled:on];
-    [_quality setEnabled:on && [self selectedCodec] != REC_DV];
+    [_quality setEnabled:on && [self selectedCodec] != REC_DV && [self selectedCodec] != REC_UTVIDEO];
 }
 
 /* ---- recording ---- */
