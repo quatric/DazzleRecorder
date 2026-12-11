@@ -71,7 +71,8 @@ static void on_frame(void *ctx, const uint8_t *jpeg, size_t len)
         fs.minlen = len;
     if (len > fs.maxlen)
         fs.maxlen = len;
-    if (!fs.saved) {
+    /* the encoder's first frame is a startup glitch (ghost image, dark bands), so keep the third, or the last if fewer arrive */
+    if (fs.frames <= 3) {
         fs.saved = 1;
         FILE *f = fopen("go7007-frame.jpg", "wb");
         if (f) {
