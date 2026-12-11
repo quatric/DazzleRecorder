@@ -63,7 +63,7 @@ void app_peaks(app_t *a, double db[2]);
 /* quality: 0 = 6, 1 = 8, 2 = 9.5 Mbit/s MPEG-2 (.mpg, the default); 3, 4, 5 = H.264 (x264, .mp4) at
  * CRF 23, 20, 17; 6..13 = H.264 at 2, 4, 6, 8, 10, 15, 20, 30 Mbit/s; 14 = lossless FFV1 (.mkv).
  * path receives the file name. */
-#define APP_QUALITIES 15
+#define APP_QUALITIES 16 /* 15 = H.264 at the setting "custom_kbps" (kbit/s average, default 5000) */
 extern const char *const app_quality_names[APP_QUALITIES];
 int app_record_start(app_t *a, const char *folder, int quality, int deinterlace, char *path, int pathlen,
                      char *err, int errlen);

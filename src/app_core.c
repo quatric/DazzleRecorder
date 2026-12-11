@@ -671,6 +671,7 @@ const char *const app_quality_names[APP_QUALITIES] = {
     "H.264 2 Mbit/s", "H.264 4 Mbit/s", "H.264 6 Mbit/s", "H.264 8 Mbit/s", "H.264 10 Mbit/s",
     "H.264 15 Mbit/s", "H.264 20 Mbit/s", "H.264 30 Mbit/s",
     "Lossless (FFV1, about 90 Mbit/s)",
+    "H.264 custom bitrate",
 };
 
 int app_record_start(app_t *a, const char *folder, int quality, int deinterlace, char *path, int pathlen,
@@ -678,7 +679,7 @@ int app_record_start(app_t *a, const char *folder, int quality, int deinterlace,
 {
     quality = quality < 0 ? 0 : quality >= APP_QUALITIES ? APP_QUALITIES - 1 : quality;
     int codec = quality == 14 ? REC_LOSSLESS : quality >= 3 ? REC_H264 : REC_MPEG2;
-    return app_record_start_codec(a, folder, codec, quality >= 3 && quality < 14 ? quality - 3 : quality % 3,
+    return app_record_start_codec(a, folder, codec, quality == 15 ? REC_H264_LEVELS : quality >= 3 && quality < 14 ? quality - 3 : quality % 3,
                                   deinterlace, path, pathlen, err, errlen);
 }
 
@@ -696,6 +697,8 @@ int app_record_start_codec(app_t *a, const char *folder, int codec, int level, i
     static const int kbps[] = { 6000, 8000, 9500 };
     int quality = level < 0 ? 0 : level > 2 ? 2 : level;
     int h = level < 0 ? 0 : level >= REC_H264_LEVELS ? REC_H264_LEVELS - 1 : level;
+    int custom = codec == REC_H264 && level >= REC_H264_LEVELS, ck = app_setting_int("custom_kbps", 5000);
+    ck = ck < 100 ? 100 : ck > 100000 ? 100000 : ck;
     if (app_is_recording(a)) { /* a second recorder would replace the first, which would then never be closed */
         snprintf(err, (size_t)errlen, "Already recording");
         return -1;
@@ -704,8 +707,8 @@ int app_record_start_codec(app_t *a, const char *folder, int codec, int level, i
     app_timestamped_path(folder, rec_extension(codec), path, pathlen);
     recorder_opts_t o = {
         .codec = (rec_codec_t)codec,
-        .crf = rec_h264_levels[h].crf,
-        .h264_kbps = rec_h264_levels[h].kbps,
+        .crf = custom ? 0 : rec_h264_levels[h].crf,
+        .h264_kbps = custom ? ck : rec_h264_levels[h].kbps,
         .width = a->w,
         .height = a->h,
         .pal = a->pal,
