@@ -288,7 +288,10 @@ int go7007_decoder_is_adv7180(go7007_t *g) { return g->adv; }
 int go7007_init_decoder(go7007_t *g)
 {
     int r;
-    if ((g->adv = !is_saa711x(g)))
+    /* only a positive ADV7180 ID (reg 0x11 = 0x1b) selects it: an SAA7113/GM7113C also fails the SAA7115 chip-ID
+     * probe (its reg 0 is read-only), and the ADV7180 setup then fails or leaves no picture */
+    uint8_t id = 0;
+    if ((g->adv = !is_saa711x(g) && !dr(g, 0x11, &id) && id == 0x1b))
         return init_adv7180(g);
     if ((r = writeregs(g, saa7115_init_auto_input)) || (r = writeregs(g, saa7115_init_misc)) ||
         (r = writeregs(g, saa7115_cfg_60hz_video)))

@@ -1216,6 +1216,14 @@ static void audio_cb(const int16_t *s, int frames, void *user)
 /* the quality steps are bitrates for MPEG-2 and x264 constant-quality levels or bitrates for H.264 */
 static const int kMpegKbps[] = { 6000, 8000, 9500 };
 
+/* the last quality item is a bitrate the user typed (Mbit/s), kept per codec family */
+static NSString *custom_key(BOOL h264) { return h264 ? @"customH264Kbps" : @"customMpegKbps"; }
+static int custom_kbps(BOOL h264)
+{
+    int k = (int)[NSUserDefaults.standardUserDefaults integerForKey:custom_key(h264)];
+    return k > 0 ? k : h264 ? 5000 : 8000;
+}
+
 - (void)fillQualityPopup
 {
     NSInteger q = MAX(0, [NSUserDefaults.standardUserDefaults integerForKey:@"quality"]);
@@ -1226,10 +1234,12 @@ static const int kMpegKbps[] = { 6000, 8000, 9500 };
     } else if (_formatPopup.indexOfSelectedItem == 1) {
         for (int i = 0; i < REC_H264_LEVELS; i++)
             [_qualityPopup addItemWithTitle:@(rec_h264_levels[i].name)];
-        q = MIN(q, REC_H264_LEVELS - 1);
+        [_qualityPopup addItemWithTitle:[NSString stringWithFormat:@"Custom (%g Mbit/s)…", custom_kbps(YES) / 1000.0]];
+        q = MIN(q, REC_H264_LEVELS);
     } else {
         [_qualityPopup addItemsWithTitles:@[ @"Standard (6 Mbit/s)", @"High (8 Mbit/s)", @"Maximum (9.5 Mbit/s)" ]];
-        q = MIN(q, 2);
+        [_qualityPopup addItemWithTitle:[NSString stringWithFormat:@"Custom (%g Mbit/s)…", custom_kbps(NO) / 1000.0]];
+        q = MIN(q, 3);
     }
     [_qualityPopup selectItemAtIndex:q];
     [_bar refit];
@@ -1243,8 +1253,30 @@ static const int kMpegKbps[] = { 6000, 8000, 9500 };
 
 - (void)qualityChanged:(id)sender
 {
-    if (_formatPopup.indexOfSelectedItem != 2)
-        [NSUserDefaults.standardUserDefaults setInteger:_qualityPopup.indexOfSelectedItem forKey:@"quality"];
+    NSInteger fmt = _formatPopup.indexOfSelectedItem;
+    if (fmt == 2)
+        return;
+    BOOL h264 = fmt == 1;
+    if (_qualityPopup.indexOfSelectedItem == (h264 ? REC_H264_LEVELS : 3)) {
+        NSAlert *a = [NSAlert new];
+        a.messageText = @"Custom video bitrate";
+        a.informativeText = h264 ? @"Average bitrate in Mbit/s (0.1 to 100)." : @"MPEG-2 bitrate in Mbit/s (1 to 9.8, the DVD limit).";
+        NSTextField *f = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 160, 24)];
+        f.stringValue = [NSString stringWithFormat:@"%g", custom_kbps(h264) / 1000.0];
+        a.accessoryView = f;
+        [a addButtonWithTitle:@"OK"];
+        [a addButtonWithTitle:@"Cancel"];
+        a.window.initialFirstResponder = f;
+        if ([a runModal] == NSAlertFirstButtonReturn) {
+            double v = f.doubleValue, hi = h264 ? 100 : 9.8, lo = h264 ? 0.1 : 1;
+            [NSUserDefaults.standardUserDefaults setInteger:(NSInteger)(MIN(MAX(v, lo), hi) * 1000 + 0.5) forKey:custom_key(h264)];
+        } else {
+            [self fillQualityPopup]; /* back to the saved choice */
+            return;
+        }
+    }
+    [NSUserDefaults.standardUserDefaults setInteger:_qualityPopup.indexOfSelectedItem forKey:@"quality"];
+    [self fillQualityPopup];
 }
 
 - (void)audioSourceChanged:(id)sender
@@ -1360,6 +1392,7 @@ static const int kMpegKbps[] = { 6000, 8000, 9500 };
     rec_codec_t codec = fmt == 2 ? REC_LOSSLESS : fmt == 1 ? REC_H264 : REC_MPEG2;
     int q = MAX(0, (int)_qualityPopup.indexOfSelectedItem);
     int mq = MIN(q, 2), hq = MIN(q, REC_H264_LEVELS - 1);
+    BOOL custom = fmt != 2 && q == (fmt == 1 ? REC_H264_LEVELS : 3);
     NSDateFormatter *df = [NSDateFormatter new];
     df.dateFormat = @"yyyy-MM-dd 'at' HH.mm.ss";
     NSString *name = [NSString stringWithFormat:@"DazzleRecorder %@.%s", [df stringFromDate:NSDate.date],
@@ -1368,14 +1401,14 @@ static const int kMpegKbps[] = { 6000, 8000, 9500 };
 
     recorder_opts_t o = {
         .codec = codec,
-        .crf = rec_h264_levels[hq].crf,
-        .h264_kbps = rec_h264_levels[hq].kbps,
+        .crf = custom ? 0 : rec_h264_levels[hq].crf,
+        .h264_kbps = custom ? custom_kbps(YES) : rec_h264_levels[hq].kbps,
         .width = _width,
         .height = _height,
         .pal = _pal,
         .deinterlace = _deinterlace,
         .widescreen = _widescreen,
-        .video_kbps = kMpegKbps[mq],
+        .video_kbps = custom ? custom_kbps(NO) : kMpegKbps[mq],
         .audio_kbps = 224,
         .audio_rate = g_audio_rate,
     };
