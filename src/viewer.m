@@ -783,7 +783,7 @@ static void audio_cb(const int16_t *s, int frames, void *user)
     _formatPopup.action = @selector(formatChanged:);
     _formatPopup.toolTip = @"MPEG-2: a DVD-compatible .mpg, best for burning a DVD. "
                            @"H.264: a much smaller .mp4 (x264), best for keeping on a computer or sharing. "
-                           @"Lossless: every pixel kept exactly (FFV1 in a .mkv, about 40 GB an hour), for editing or archiving.";
+                           @"Lossless: every pixel kept exactly (FFV1 or Ut Video in a .mkv, about 40 GB an hour), for editing or archiving.";
 
     _qualityPopup = [NSPopUpButton new];
     [self fillQualityPopup];
@@ -1229,8 +1229,8 @@ static int custom_kbps(BOOL h264)
     NSInteger q = MAX(0, [NSUserDefaults.standardUserDefaults integerForKey:@"quality"]);
     [_qualityPopup removeAllItems];
     if (_formatPopup.indexOfSelectedItem == 2) {
-        [_qualityPopup addItemWithTitle:@"Lossless (about 90 Mbit/s)"];
-        q = 0;
+        [_qualityPopup addItemsWithTitles:@[ @"FFV1 (about 90 Mbit/s)", @"Ut Video (about 90 Mbit/s)" ]];
+        q = 0; /* not remembered: the lossless choice is FFV1 unless picked again */
     } else if (_formatPopup.indexOfSelectedItem == 1) {
         for (int i = 0; i < REC_H264_LEVELS; i++)
             [_qualityPopup addItemWithTitle:@(rec_h264_levels[i].name)];
@@ -1389,8 +1389,8 @@ static int custom_kbps(BOOL h264)
 - (void)startRecording
 {
     NSInteger fmt = _formatPopup.indexOfSelectedItem;
-    rec_codec_t codec = fmt == 2 ? REC_LOSSLESS : fmt == 1 ? REC_H264 : REC_MPEG2;
     int q = MAX(0, (int)_qualityPopup.indexOfSelectedItem);
+    rec_codec_t codec = fmt == 2 ? (q == 1 ? REC_UTVIDEO : REC_LOSSLESS) : fmt == 1 ? REC_H264 : REC_MPEG2;
     int mq = MIN(q, 2), hq = MIN(q, REC_H264_LEVELS - 1);
     BOOL custom = fmt != 2 && q == (fmt == 1 ? REC_H264_LEVELS : 3);
     NSDateFormatter *df = [NSDateFormatter new];
@@ -1437,7 +1437,7 @@ static int custom_kbps(BOOL h264)
         _audioPopup.enabled = NO;
     _preview.badge.hidden = NO;
     [self setStatus:[NSString stringWithFormat:@"Recording %@ %@ to %@", o.deinterlace ? @"deinterlaced" : @"interlaced",
-                                               codec == REC_H264 ? @"H.264" : codec == REC_LOSSLESS ? @"lossless" : @"MPEG-2", name]];
+                                               codec == REC_H264 ? @"H.264" : codec == REC_LOSSLESS || codec == REC_UTVIDEO ? @"lossless" : @"MPEG-2", name]];
 }
 
 - (void)stopRecording

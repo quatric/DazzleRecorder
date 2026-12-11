@@ -15,6 +15,7 @@ typedef enum {
     REC_H264,      /* x264 H.264 + AAC in MP4 (.mp4); needs an ffmpeg with libx264 */
     REC_DV,        /* DV (25 Mbit/s, intra-frame, cheap to encode) + PCM in QuickTime (.mov), for PowerPC Macs */
     REC_LOSSLESS,  /* FFV1 + PCM in Matroska (.mkv): every pixel of the 4:2:2 capture kept exactly, about 80-100 Mbit/s */
+    REC_UTVIDEO,   /* Ut Video + PCM in Matroska (.mkv): lossless like FFV1, for editors that read Ut Video */
 } rec_codec_t;
 
 /* The H.264 quality steps the GUIs list: x264 constant quality (crf), or an average bitrate when crf is 0. */
