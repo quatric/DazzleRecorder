@@ -267,9 +267,20 @@ static int init_adv7180(go7007_t *g)
     if ((r = dw(g, 0x0f, 0x80)))
         return r;
     msleep(10);
-    if ((r = dw(g, 0x00, 0x34)) || (r = dw(g, 0x04, 0xc5)))
+    if ((r = dw(g, 0x00, 0x34)) || (r = dw(g, 0x04, 0xc5)) || (r = dw(g, 0xe6, 0x4f)))
         return r;
-    return dw(g, 0xe6, 0x4f);
+    /* GO7007_ADV="04=45,e6=04": extra register writes after the setup, for trying timings from the diag */
+    for (const char *e = getenv("GO7007_ADV"); e && *e;) {
+        unsigned reg, val;
+        int n = 0;
+        if (sscanf(e, "%x=%x%n", &reg, &val, &n) != 2)
+            break;
+        if ((r = dw(g, (uint8_t)reg, (uint8_t)val)))
+            return r;
+        e += n;
+        e += *e == ',';
+    }
+    return 0;
 }
 
 int go7007_decoder_is_adv7180(go7007_t *g) { return g->adv; }
