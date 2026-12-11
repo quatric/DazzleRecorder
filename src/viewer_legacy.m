@@ -276,6 +276,7 @@ static NSSlider *g_picSlider[5];
     NSView *_bar;
     NSPopUpButton *_input, *_format, *_quality, *_audio;
     NSComboBox *_stopAfter;
+    NSSlider *_volume;
     NSButton *_deint, *_wide, *_previewCheck, *_monitor, *_record, *_folderButton;
     NSWindow *_ccWindow;
     NSTextView *_ccText;
@@ -400,7 +401,7 @@ static float place_row(NSArray *views, float x, float y, float h, float gap)
                                               [NSNumber numberWithFloat:8], [self label:@"Format"], _format,
                                               [self label:@"Quality"], _quality, [NSNumber numberWithFloat:8],
                                               [self label:@"Save to"], _folderButton, nil];
-    NSArray *row2 = [NSArray arrayWithObjects:_record, _time, _meters, _monitor, [self label:@"Audio"], _audio,
+    NSArray *row2 = [NSArray arrayWithObjects:_record, _time, _meters, _monitor, _volume, [self label:@"Audio"], _audio,
                                               [self label:@"Stop after"], _stopAfter, nil];
     unsigned i;
     for (i = 0; i < [row1 count]; i++) {
@@ -619,6 +620,12 @@ static float place_row(NSArray *views, float x, float y, float h, float gap)
     _meters = [[[MeterView alloc] initWithFrame:NSMakeRect(0, 0, 90, 15)] autorelease];
     _monitor = make_button(@"Play audio", self, @selector(monitorChanged:), YES);
     [_monitor setState:[ud boolForKey:@"monitor"] ? NSOnState : NSOffState];
+    _volume = [[[NSSlider alloc] initWithFrame:NSMakeRect(0, 0, 80, 18)] autorelease];
+    [_volume setMinValue:0];
+    [_volume setMaxValue:100];
+    [_volume setIntValue:app_volume(g_app)];
+    [_volume setTarget:self];
+    [_volume setAction:@selector(volumeChanged:)];
     _audio = make_popup([NSArray arrayWithObjects:@"Dazzle", @"Line In", nil], self, @selector(audioChanged:));
     [_audio selectItemAtIndex:[ud integerForKey:@"audioSource"] == 1 ? 1 : 0];
     [_audio setToolTip:@"Record and play the sound from the Dazzle, or from this computer's Line In instead."];
@@ -650,7 +657,7 @@ static float place_row(NSArray *views, float x, float y, float h, float gap)
     [_status setAutoresizingMask:NSViewWidthSizable];
 
     NSArray *all = [NSArray arrayWithObjects:_input, _deint, _wide, _previewCheck, _format, _quality, _folderButton, _record, _time,
-                                             _meters, _monitor, _audio, _stopAfter, _status, nil];
+                                             _meters, _monitor, _volume, _audio, _stopAfter, _status, nil];
     for (i = 0; i < (int)[all count]; i++)
         [_bar addSubview:[all objectAtIndex:i]];
     [self updateFolderButton];
@@ -878,6 +885,11 @@ static float place_row(NSArray *views, float x, float y, float h, float gap)
     (void)sender;
     if ([self selectedCodec] != REC_DV)
         [[self ud] setInteger:[_quality indexOfSelectedItem] forKey:@"quality"];
+}
+
+- (void)volumeChanged:(id)sender
+{
+    app_set_volume(g_app, [sender intValue]);
 }
 
 - (void)monitorChanged:(id)sender

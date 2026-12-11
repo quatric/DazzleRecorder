@@ -23,7 +23,7 @@
 #include "updater.h"
 
 enum {
-    ID_INPUT = 100, ID_DEINT, ID_WIDE, ID_PREVIEW, ID_QUALITY, ID_FOLDER, ID_RECORD, ID_MONITOR, ID_LINEIN, ID_TIME, ID_STATUS, ID_METER_L,
+    ID_INPUT = 100, ID_DEINT, ID_WIDE, ID_PREVIEW, ID_QUALITY, ID_FOLDER, ID_RECORD, ID_MONITOR, ID_VOLUME, ID_LINEIN, ID_TIME, ID_STATUS, ID_METER_L,
     ID_METER_R, ID_LBL_INPUT, ID_LBL_QUALITY, ID_LBL_SAVE, ID_LBL_L, ID_LBL_R, ID_LBL_STOP, ID_STOPAFTER,
     IDM_RECORD = 200, IDM_LINE21, IDM_CAPTIONS, IDM_CCLOG, IDM_CCCLEAR, IDM_PICTURE, IDM_SNAPSHOT, IDM_RCLICK_SNAP, IDM_CHOOSE_FOLDER, IDM_OPEN_FOLDER, IDM_EXIT, IDM_FULLSCREEN, IDM_ESCAPE,
     TIMER_FRAME = 1, TIMER_UI = 2,
@@ -33,7 +33,7 @@ enum {
 static struct {
     HINSTANCE inst;
     HWND wnd, preview;
-    HWND input, deint, wide, previewchk, quality, folder_btn, record, monitor, linein, time, status, meter[2];
+    HWND input, deint, wide, previewchk, quality, folder_btn, record, monitor, volume, linein, time, status, meter[2];
     HWND labels[6];
     HWND stopafter;
     HWND cclog, cclog_edit;
@@ -240,7 +240,9 @@ static void layout(void)
     MoveWindow(G.meter[1], x + S(14), y2 + S(18), S(100), S(8), TRUE);
     x += S(14 + 100 + 16);
     MoveWindow(G.monitor, x, y2 + S(4), S(100), lh, TRUE);
-    x += S(100 + 12);
+    x += S(100 + 4);
+    MoveWindow(G.volume, x, y2 + S(2), S(90), S(24), TRUE);
+    x += S(90 + 12);
     MoveWindow(G.linein, x, y2 + S(4), S(130), lh, TRUE);
     x += S(130 + 12);
     MoveWindow(G.labels[5], x, y2 + S(6), S(62), lh, TRUE);
@@ -288,6 +290,9 @@ static void build_controls(void)
     G.labels[4] = make(L"STATIC", L"R", 0, ID_LBL_R);
     G.meter[1] = make(L"STATIC", L"", SS_OWNERDRAW, ID_METER_R);
     G.monitor = make(L"BUTTON", L"Play audio", BS_AUTOCHECKBOX | WS_TABSTOP, ID_MONITOR);
+    G.volume = make(TRACKBAR_CLASSW, L"", TBS_NOTICKS | WS_TABSTOP, ID_VOLUME);
+    SendMessageW(G.volume, TBM_SETRANGE, TRUE, MAKELPARAM(0, 100));
+    SendMessageW(G.volume, TBM_SETPAGESIZE, 0, 10);
     G.linein = make(L"BUTTON", L"Line In (not Dazzle)", BS_AUTOCHECKBOX | WS_TABSTOP, ID_LINEIN);
     G.labels[5] = make(L"STATIC", L"Stop after", 0, ID_LBL_STOP);
     G.stopafter = make(L"COMBOBOX", L"", CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_TABSTOP, ID_STOPAFTER);
@@ -543,7 +548,7 @@ static void snapshot(void)
 static void toggle_fullscreen(void)
 {
     DWORD style = (DWORD)GetWindowLongW(G.wnd, GWL_STYLE);
-    HWND bar[] = { G.input, G.deint, G.wide, G.previewchk, G.quality, G.folder_btn, G.record, G.monitor, G.linein, G.time, G.status,
+    HWND bar[] = { G.input, G.deint, G.wide, G.previewchk, G.quality, G.folder_btn, G.record, G.monitor, G.volume, G.linein, G.time, G.status,
                    G.meter[0], G.meter[1], G.labels[0], G.labels[1], G.labels[2], G.labels[3], G.labels[4], G.labels[5],
                    G.stopafter };
     G.fullscreen = !G.fullscreen;
@@ -713,6 +718,10 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         } else {
             tick_ui();
         }
+        return 0;
+    case WM_HSCROLL:
+        if ((HWND)lp == G.volume)
+            app_set_volume(G.app, (int)SendMessageW(G.volume, TBM_GETPOS, 0, 0));
         return 0;
     case WM_COMMAND:
         switch (LOWORD(wp)) {
@@ -1027,6 +1036,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     app_set_preview(G.app, preview_on);
     app_set_deinterlace(G.app, deint);
     app_set_monitor(G.app, monitor);
+    SendMessageW(G.volume, TBM_SETPOS, TRUE, app_volume(G.app));
     int line_in = app_setting_int("line_in", 0);
     SendMessageW(G.linein, BM_SETCHECK, line_in ? BST_CHECKED : BST_UNCHECKED, 0);
     if (line_in)

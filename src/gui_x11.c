@@ -112,7 +112,7 @@ static int load_x11(void)
 /* ---- state ---- */
 
 #define BAR_H 64
-enum { B_RECORD, B_SNAP, B_INPUT, B_DEINT, B_WIDE, B_PREVIEW, B_MONITOR, B_AUDIO, B_QUALITY, B_STOPAFTER, B_FOLDER, B_OPEN, B_ADV, B_LINE21, B_CC, B_RCSNAP, B_PICMODE, B_PICSEL, B_PICDN, B_PICUP, B_PICRESET, B_COUNT };
+enum { B_RECORD, B_SNAP, B_INPUT, B_DEINT, B_WIDE, B_PREVIEW, B_MONITOR, B_VOLUME, B_AUDIO, B_QUALITY, B_STOPAFTER, B_FOLDER, B_OPEN, B_ADV, B_LINE21, B_CC, B_RCSNAP, B_PICMODE, B_PICSEL, B_PICDN, B_PICUP, B_PICRESET, B_COUNT };
 static const char *const pic_names[5] = { "Brightness", "Contrast", "Hue", "Saturation", "Sharpness" };
 enum { XK_Escape = 0xff1b, XK_F11 = 0xffc8, XK_Return = 0xff0d };
 
@@ -338,6 +338,9 @@ static void press(int b)
         app_set_monitor(G.app, G.monitor);
         app_set_setting_int("monitor", G.monitor);
         break;
+    case B_VOLUME: /* 100 -> 75 -> 50 -> 25 -> 0 -> 100 */
+        app_set_volume(G.app, app_volume(G.app) > 0 ? (app_volume(G.app) - 1) / 25 * 25 : 100);
+        break;
     case B_AUDIO:
         if (rec)
             break;
@@ -532,6 +535,12 @@ static void draw_bar(void)
     x += 90;
     button(d, B_MONITOR, x, 6, 76, G.monitor ? "Monitor" : "Muted", G.monitor, 1);
     x += 82;
+    {
+        char vl[16];
+        snprintf(vl, sizeof vl, "Vol %d%%", app_volume(G.app));
+        button(d, B_VOLUME, x, 6, 68, vl, 0, 1);
+        x += 74;
+    }
     button(d, B_AUDIO, x, 6, 116, G.line_in ? "Audio: Line In" : "Audio: Dazzle", G.line_in, !rec);
     x += 122;
     button(d, B_QUALITY, x, 6, 104, QUALITY_NAME[G.quality], 0, !rec);

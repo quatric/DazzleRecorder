@@ -43,6 +43,8 @@ void app_set_captions(app_t *a, int on);
 int app_captions(app_t *a);
 int app_caption_read(app_t *a, uint64_t *cursor, char *line, int len);
 void app_set_widescreen(app_t *a, int on);  /* 16:9 instead of 4:3 for recordings and snapshots */
+void app_set_volume(app_t *a, int pct);     /* monitor volume 0..100, saved; the recording is unaffected */
+int app_volume(app_t *a);
 void app_set_monitor(app_t *a, int on);     /* play the input through the speakers */
 void app_set_audio_source(app_t *a, int line_in); /* 0 = the capture box, 1 = the computer's Line In */
 const char *app_audio_problem(app_t *a);    /* NULL when audio works */
