@@ -529,7 +529,7 @@ static void toggle_record(void)
         return;
     }
     set_recording_ui(1);
-    const char *fmt = q == 14 ? "lossless" : q >= 3 ? "H.264" : "MPEG-2";
+    const char *fmt = q == 14 || q == 16 ? "lossless" : q >= 3 ? "H.264" : "MPEG-2";
     snprintf(msg, sizeof(msg), "Recording %s %s to %s", deint ? "deinterlaced" : "interlaced", fmt, base_name(path));
     set_status(msg);
 }
@@ -770,8 +770,8 @@ static void custom_label(void)
     wchar_t t[64];
     int keep = (int)SendMessageW(G.quality, CB_GETCURSEL, 0, 0);
     swprintf(t, 64, L"H.264 custom (%g Mbit/s)...", app_setting_int("custom_kbps", 5000) / 1000.0);
-    SendMessageW(G.quality, CB_DELETESTRING, APP_QUALITIES - 1, 0);
-    SendMessageW(G.quality, CB_INSERTSTRING, APP_QUALITIES - 1, (LPARAM)t);
+    SendMessageW(G.quality, CB_DELETESTRING, 15, 0);
+    SendMessageW(G.quality, CB_INSERTSTRING, 15, (LPARAM)t);
     SendMessageW(G.quality, CB_SETCURSEL, keep, 0);
 }
 
@@ -821,7 +821,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         case ID_QUALITY:
             if (HIWORD(wp) == CBN_SELCHANGE) {
                 int q = (int)SendMessageW(G.quality, CB_GETCURSEL, 0, 0);
-                if (q == APP_QUALITIES - 1) {
+                if (q == 15) {
                     double mbps = app_setting_int("custom_kbps", 5000) / 1000.0;
                     if (!ask_number(h, L"Custom video bitrate", L"Average H.264 bitrate in Mbit/s (0.1 to 100):", &mbps, 0.1, 100)) {
                         SendMessageW(G.quality, CB_SETCURSEL, app_setting_int("quality", 1), 0); /* the saved choice */

@@ -672,14 +672,15 @@ const char *const app_quality_names[APP_QUALITIES] = {
     "H.264 15 Mbit/s", "H.264 20 Mbit/s", "H.264 30 Mbit/s",
     "Lossless (FFV1, about 90 Mbit/s)",
     "H.264 custom bitrate",
+    "Lossless (Ut Video, about 90 Mbit/s)",
 };
 
 int app_record_start(app_t *a, const char *folder, int quality, int deinterlace, char *path, int pathlen,
                      char *err, int errlen)
 {
     quality = quality < 0 ? 0 : quality >= APP_QUALITIES ? APP_QUALITIES - 1 : quality;
-    int codec = quality == 14 ? REC_LOSSLESS : quality >= 3 ? REC_H264 : REC_MPEG2;
-    return app_record_start_codec(a, folder, codec, quality == 15 ? REC_H264_LEVELS : quality >= 3 && quality < 14 ? quality - 3 : quality % 3,
+    int codec = quality == 16 ? REC_UTVIDEO : quality == 14 ? REC_LOSSLESS : quality >= 3 ? REC_H264 : REC_MPEG2;
+    return app_record_start_codec(a, folder, codec, quality == 15 ? REC_H264_LEVELS : quality == 16 ? 0 : quality >= 3 && quality < 14 ? quality - 3 : quality % 3,
                                   deinterlace, path, pathlen, err, errlen);
 }
 

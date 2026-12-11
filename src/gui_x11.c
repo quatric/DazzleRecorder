@@ -155,7 +155,7 @@ static struct {
 static const char *const QUALITY_NAME[APP_QUALITIES] = { "MPEG-2 6M", "MPEG-2 8M", "MPEG-2 9.5M",
                                                          "H.264 CRF 23", "H.264 CRF 20", "H.264 CRF 17",
                                                          "H.264 2M", "H.264 4M", "H.264 6M", "H.264 8M", "H.264 10M",
-                                                         "H.264 15M", "H.264 20M", "H.264 30M", "Lossless", "H.264 custom" };
+                                                         "H.264 15M", "H.264 20M", "H.264 30M", "Lossless", "H.264 custom", "Ut Video" };
 
 static void set_status(const char *s)
 {
@@ -257,7 +257,7 @@ static void toggle_record(void)
         set_status(err);
         return;
     }
-    const char *fmt = G.quality == 14 ? "lossless" : G.quality >= 3 ? "H.264" : "MPEG-2";
+    const char *fmt = G.quality == 14 || G.quality == 16 ? "lossless" : G.quality >= 3 ? "H.264" : "MPEG-2";
     snprintf(msg, sizeof(msg), "Recording %s %s to %s", G.deint ? "deinterlaced" : "interlaced", fmt, base_name(path));
     set_status(msg);
 }
