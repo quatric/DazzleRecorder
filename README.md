@@ -18,8 +18,7 @@ NTSC composite input from a DVD player, and on a black Dazzle (em2828x bridge, c
 from the USB audio device the operating system already shows, so the app may ask for microphone access.
 
 The register sequences come from decompiling the vendor drivers `emDevice64.sys` and
-`emBDA64.sys`;
-see [docs/REVERSE_ENGINEERING.md](docs/REVERSE_ENGINEERING.md).
+`emBDA64.sys`; see [docs/REVERSE_ENGINEERING.md](docs/REVERSE_ENGINEERING.md).
 
 ## Download
 
@@ -55,7 +54,7 @@ Windows XP support is new and has not been tested on real XP hardware yet; repor
    `x86` for 32-bit Windows, `aarch64` for Windows on Arm.
 2. Run it and keep **Dazzle driver** ticked. With the Dazzle plugged in, it puts a driver on the Dazzle's
    video interface the way [Zadig](https://zadig.akeo.ie) does: WinUSB on Windows 8.1 and later, and the
-   signed libusbK driver on Windows 7 and 8.0, whose WinUSB cannot stream video. On Windows XP it uses libusbK too, but unsigned (XP does not require signed drivers): Windows asks you to continue anyway, and sound is captured through the older waveIn interface. The sound interface keeps
+   signed libusbK driver on Windows 7 and 8.0, whose WinUSB cannot stream video. On Windows XP it uses libusbK too, but unsigned, because XP does not require signed drivers. Windows asks you to continue anyway. Sound is captured through the older waveIn interface. The sound interface keeps
    Windows' own audio driver. Windows SmartScreen may warn about an unsigned installer: choose More info →
    Run anyway.
 3. Start **DazzleRecorder** from the Start menu. If the Dazzle was not plugged in during setup, or it still
@@ -141,7 +140,7 @@ The GUI (Cocoa on macOS, Win32 on Windows, Xlib on Linux) shows a 4:3 live previ
   40 GB an hour), for editing or archiving. On Windows and Linux all three are in the Quality list.
 * **Quality**: MPEG-2 at 6, 8 or 9.5 Mbit/s video (DVD-legal) with 224 kbit/s MP2 stereo audio, or H.264 at
   x264 constant quality 23, 20 or 17 (lower is better) or at a bitrate of 2, 4, 6, 8, 10, 15, 20 or 30 Mbit/s with
-  192 kbit/s AAC
+  192 kbit/s AAC.
 * **Save to**: recording folder (default: your Movies or Videos folder)
 * **Record / Stop** (⌘R on macOS): writes `DazzleRecorder <date>.mpg` (MPEG-2 program stream) or `.mp4`
   (H.264), with a 4:3 display aspect (16:9 with Widescreen)
@@ -242,7 +241,6 @@ ffmpeg without it); see `resources/licenses/`.
 `dvc100-capture --info -v` prints the AC97 codec's registers on the DVC100. The codec records its line input;
 if a board is wired to another input, try `DVC100_AC97="1a=0505"` (stereo mix) or `1a=0101`/`0202`/`0303`
 (CD, video, aux) in the environment, for example `DVC100_AC97="1a=0505" dvc100-capture --audio-only -a test.wav -t 5`.
-
 
 ## Updates
 
