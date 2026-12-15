@@ -728,8 +728,11 @@ static void *update_thread(void *unused)
     return NULL;
 }
 
+#include "crashreport.h"
+
 int main(int argc, char **argv)
 {
+    crash_report_init();
     char err[400];
     dvc100_input_t input = app_setting_int("input", 0) == 1 ? DVC100_INPUT_SVIDEO : DVC100_INPUT_COMPOSITE;
     dvc100_norm_t norm = DVC100_NORM_AUTO;

@@ -128,6 +128,10 @@ $(BUILD)/test_cc608: tests/test_cc608.c src/cc608.c | $(BUILD)
 $(BUILD)/test_updater: tests/test_updater.c src/updater.c | $(BUILD)
 	$(CC) $(CFLAGS) $^ -o $@
 
+$(BUILD)/test_crashreport: tests/test_crashreport.c src/crashreport.h | $(BUILD)
+	$(CC) $(CFLAGS) $< -o $@
+test-crashreport: $(BUILD)/test_crashreport
+	$(BUILD)/test_crashreport
 test: $(BUILD)/test_assembler $(BUILD)/test_cc608 $(BUILD)/test_updater $(BUILD)/test_go7007 $(BUILD)/test_mjpeg
 	$(BUILD)/test_assembler
 	$(BUILD)/test_cc608
@@ -143,4 +147,4 @@ install: all
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all app ffmpeg test install clean
+.PHONY: all app ffmpeg test install clean test-crashreport

@@ -193,8 +193,11 @@ static void usage(const char *argv0)
             argv0);
 }
 
+#include "crashreport.h"
+
 int main(int argc, char **argv)
 {
+    crash_report_init();
     dvc100_input_t input = DVC100_INPUT_COMPOSITE;
     dvc100_norm_t norm = DVC100_NORM_AUTO;
     int raw = 0, info_only = 0, verbose = 0;

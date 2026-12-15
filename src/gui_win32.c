@@ -999,8 +999,11 @@ static void run_driver_installer(void)
     CloseHandle(se.hProcess);
 }
 
+#include "crashreport.h"
+
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
 {
+    crash_report_init();
     (void)prev, (void)cmdline;
     G.inst = inst;
     {   /* Vista and later; Windows XP has no such call */
