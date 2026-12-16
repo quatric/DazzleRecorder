@@ -1619,6 +1619,19 @@ static struct go7007_board_info board_matrix_ii = {
 	.sensor_flags = GO7007_SENSOR_656 | GO7007_SENSOR_TV | GO7007_SENSOR_VBI,
 };
 
+/* Audio configuration override for the diag's sweeps (rate 0 = none): flags as GO7007_AUDIO_* (low 16 bits go to the
+ * encoder's audio mode register), I2S clock dividers as the board description. GO7007_AUDIO="flags,bclk_div,main_div"
+ * (numbers, 0x allowed) does the same from the environment. */
+static int audio_ovr_rate, audio_ovr_bclk, audio_ovr_main;
+static unsigned int audio_ovr_flags;
+void go7007_fw_set_audio(unsigned int flags, int rate, int bclk_div, int main_div)
+{
+	audio_ovr_flags = flags;
+	audio_ovr_rate = rate;
+	audio_ovr_bclk = bclk_div;
+	audio_ovr_main = main_div;
+}
+
 /* Encode firmware for 720x480 NTSC MJPEG, assembled from the template file. */
 int go7007_build_mjpeg_ntsc(const u8 *tmpl, size_t tmpl_len, u8 **fw, int *fwlen)
 {
@@ -1627,6 +1640,19 @@ int go7007_build_mjpeg_ntsc(const u8 *tmpl, size_t tmpl_len, u8 **fw, int *fwlen
 	if (ov && *ov)
 		board_matrix_ii.sensor_flags = (board_matrix_ii.sensor_flags & ~GO7007_SENSOR_CONFIG_MASK) |
 					       (strtoul(ov, NULL, 0) & GO7007_SENSOR_CONFIG_MASK);
+	const char *ao = getenv("GO7007_AUDIO");
+	if (ao && *ao && !audio_ovr_rate) {
+		char *e;
+		unsigned long f = strtoul(ao, &e, 0);
+		long b = *e == ',' ? strtol(e + 1, &e, 0) : 8, m = *e == ',' ? strtol(e + 1, &e, 0) : 2;
+		go7007_fw_set_audio((unsigned int)f, 48000, (int)b, (int)m);
+	}
+	if (audio_ovr_rate) {
+		board_matrix_ii.audio_flags = audio_ovr_flags;
+		board_matrix_ii.audio_rate = audio_ovr_rate;
+		board_matrix_ii.audio_bclk_div = audio_ovr_bclk;
+		board_matrix_ii.audio_main_div = audio_ovr_main;
+	}
 	struct go7007 go = {
 		.board_info = &board_matrix_ii,
 		.standard = GO7007_STD_NTSC,

@@ -515,6 +515,10 @@ struct atx {
     int active, stop, kind; /* 0 video, 1 audio, 2 interrupt */
     unsigned nev;
     char ev[12][24];
+    unsigned long asamp;
+    double asum;
+    int apeak, a16n;
+    uint8_t a16[16];
 };
 
 static void LIBUSB_CALL on_atx(struct libusb_transfer *t)
@@ -523,6 +527,17 @@ static void LIBUSB_CALL on_atx(struct libusb_transfer *t)
     if (t->status == LIBUSB_TRANSFER_COMPLETED || t->status == LIBUSB_TRANSFER_TIMED_OUT) {
         a->bytes += (unsigned long)t->actual_length;
         a->done++;
+        if (a->kind == 1) {
+            for (int i = 0; i + 1 < t->actual_length; i += 2) {
+                const int v = (int16_t)(t->buffer[i] | t->buffer[i + 1] << 8), av = v < 0 ? -v : v;
+                a->asum += av;
+                a->asamp++;
+                if (av > a->apeak)
+                    a->apeak = av;
+            }
+            for (int i = 0; i < t->actual_length && a->a16n < 16; i++)
+                a->a16[a->a16n++] = t->buffer[i];
+        }
         if (a->kind == 2 && t->actual_length >= 4 && a->nev < 12)
             snprintf(a->ev[a->nev++], sizeof a->ev[0], "%02x%02x,%02x%02x", t->buffer[1], t->buffer[0], t->buffer[3], t->buffer[2]);
         if (!a->stop && libusb_submit_transfer(t) == 0)
@@ -557,6 +572,8 @@ static void sync_probe(go7007_t *g, int size, int secs, int with_audio)
     say("  sync reads of %6d B%s: %8lu bytes in %lu reads over %ld ms = %6.1f KB/s (longest read %ld ms)\n", size, with_audio ? " + audio poll" : "              ",
         bytes, reads, el, (double)bytes / 1.024 / (double)el, longest);
 }
+
+static unsigned long ap_abytes; /* audio bytes seen by the last async_probe */
 
 static void async_probe(go7007_t *g, int nvid, int size, int with_intr, int with_audio, int secs)
 {
@@ -610,8 +627,16 @@ static void async_probe(go7007_t *g, int nvid, int size, int with_intr, int with
     }
     say("  async: %d x %5d B video%s%s: video %8lu bytes in %lu transfers over %ld ms = %6.1f KB/s", nvid, size, with_intr ? " + interrupt ep" : "",
         with_audio ? " + 8 audio" : "", st[0].bytes, st[0].done, el, (double)st[0].bytes / 1.024 / (double)el);
-    if (with_audio)
+    ap_abytes = st[1].bytes;
+    if (with_audio) {
         say(", audio %lu bytes", st[1].bytes);
+        if (st[1].bytes) {
+            say(" (peak %d, mean |x| %.1f, first bytes", st[1].apeak, st[1].asamp ? st[1].asum / (double)st[1].asamp : 0.0);
+            for (int k = 0; k < st[1].a16n; k++)
+                say(" %02x", st[1].a16[k]);
+            say(")");
+        }
+    }
     if (with_intr) {
         say(", %lu interrupt events:", st[2].done);
         for (unsigned k = 0; k < st[2].nev; k++)
@@ -636,6 +661,139 @@ static void throughput_probes(go7007_t *g)
     async_probe(g, 8, 16384, 1, 1, 6);
     async_probe(g, 4, 65536, 1, 1, 6);
     say("end of throughput probes\n");
+}
+
+
+/* ---- S-Video probes (DIAG_SVIDEO=1): plug an S-Video source into the S-Video jack. Scan every ADV7180 input, count lock
+ * readings, and grab a picture from each input that locks, to measure its colour and sharpness. */
+static void svideo_probes(go7007_t *g)
+{
+    say("\n== 7d. S-Video probes (DIAG_SVIDEO is set) ==\n");
+    say("A source must be plugged into the S-Video jack. Inputs 0-5 are composite AIN1-6, 6-8 are the three Y/C pairs.\n");
+    pc.mj = mjpeg_new();
+    int found = 0;
+    for (int mode = 0; mode < 9; mode++) {
+        if (mode == 4)
+            continue; /* the composite jack, already known */
+        go7007_set_input_mode(g, mode);
+        nanosleep(&(struct timespec){1, 200 * 1000 * 1000}, NULL);
+        int locks = 0;
+        uint8_t s10 = 0xee, s13 = 0xee;
+        for (int k = 0; k < 10; k++) {
+#ifndef _WIN32
+            alarm(90);
+#endif
+            nanosleep(&(struct timespec){0, 100 * 1000 * 1000}, NULL);
+            go7007_i2c_read(g, 0x21, 0x10, &s10);
+            go7007_i2c_read(g, 0x21, 0x13, &s13);
+            locks += s10 & 1;
+        }
+        say("  input %d (%s%d): %d/10 lock readings, status 0x10=%02x 0x13=%02x", mode, mode < 6 ? "composite AIN" : "Y/C pair ", mode < 6 ? mode + 1 : mode - 5, locks, s10, s13);
+        if (locks < 5) {
+            say("\n");
+            continue;
+        }
+        found++;
+        pic_run(g, 50, 4, 30);
+        if (!pc.used) {
+            say(": locked but NO FRAMES\n");
+            continue;
+        }
+        char fn[40];
+        snprintf(fn, sizeof fn, "go7007-svid-%d.jpg", mode);
+        FILE *f = fopen(fn, "wb");
+        if (f && pc.last)
+            fwrite(pc.last, 1, pc.lastlen, f);
+        if (f)
+            fclose(f);
+        const double n = pc.used;
+        say(": LOCK. Y %3.0f Cb %5.1f Cr %5.1f chroma %5.2f grain sp %5.2f t %5.2f -> %s\n", pc.sy / n, pc.scb / n, pc.scr / n, pc.sdev / n, pc.ssp / n,
+            pc.ntm ? pc.stm / pc.ntm : -1.0, fn);
+    }
+    go7007_set_input_mode(g, 4);
+    say("%s\n", found ? "locked inputs are listed above (the pictures are go7007-svid-N.jpg)" : "no input other than the composite one locked: no source on the S-Video jack, or a different standard");
+    mjpeg_free(pc.mj);
+    pc.mj = NULL;
+}
+
+/* ---- audio probes (DIAG_AUDIO=1): the audio endpoint 0x88 has never delivered a byte. The ADV7180 has no audio output, so
+ * the clock and data lines of the audio chip are a mystery. Sweep the encoder's I2S setup (mode, master or slave,
+ * clock dividers; the encode firmware is rebuilt and restarted for each), then pull the EZ-USB port pins 0-4 low one at a
+ * time (one may enable or select the audio chip), each time looking for any bytes on 0x88. Play sound into the DVC170's
+ * audio jacks first. */
+static int restart_encoder(go7007_t *g, const uint8_t *boot, size_t bl, const uint8_t *tmpl, size_t tl)
+{
+    int r = go7007_boot(g, boot, bl);
+    if (!r)
+        r = go7007_init_decoder(g);
+    if (!r)
+        r = go7007_start(g, tmpl, tl);
+    return r;
+}
+
+static void audio_probes(go7007_t *g, const uint8_t *boot, size_t bl, const uint8_t *tmpl, size_t tl)
+{
+    static const struct { const char *name; unsigned flags; int bclk, main; } cfg[] = {
+        {"I2S mode 1, slave (as built)", 0x101, 8, 2},
+        {"I2S mode 1, master", 0x10101, 8, 2},
+        {"I2S mode 0, slave", 0x100, 8, 2},
+        {"I2S mode 0, master", 0x10100, 8, 2},
+        {"I2S mode 2, slave", 0x102, 8, 2},
+        {"I2S mode 2, master", 0x10102, 8, 2},
+        {"I2S mode 3, slave", 0x103, 8, 2},
+        {"I2S mode 3, master", 0x10103, 8, 2},
+        {"mode 1, master, OKI", 0x30101, 8, 2},
+        {"mode 1, slave, OKI", 0x20101, 8, 2},
+        {"mode 1, master, bclk 4 main 1", 0x10101, 4, 1},
+        {"mode 1, master, bclk 8 main 1", 0x10101, 8, 1},
+        {"mode 1, master, bclk 8 main 4", 0x10101, 8, 4},
+        {"mode 1, master, bclk 16 main 4", 0x10101, 16, 4},
+    };
+    say("\n== 7e. audio probes (DIAG_AUDIO is set) ==\n");
+    say("Play sound into the DVC170's audio jacks. Each configuration: boot, rebuild and start the encoder, read 0x88 for 4 s.\n");
+    int best = -1, fails = 0;
+    for (int k = 0; k < (int)(sizeof cfg / sizeof *cfg); k++) {
+#ifndef _WIN32
+        alarm(90);
+#endif
+        go7007_fw_set_audio(cfg[k].flags, 48000, cfg[k].bclk, cfg[k].main);
+        int r = restart_encoder(g, boot, bl, tmpl, tl);
+        say("  [%2d] %-34s flags %05x: ", k, cfg[k].name, cfg[k].flags);
+        if (r) {
+            say("restart failed: %s\n", libusb_strerror(r));
+            if (++fails >= 2) {
+                say("  two restarts failed in a row, stopping the sweep (replug the device)\n");
+                break;
+            }
+            continue;
+        }
+        fails = 0;
+        async_probe(g, 8, 16384, 1, 1, 4);
+        if (ap_abytes && best < 0)
+            best = k;
+    }
+    say("%s\n", best >= 0 ? "AUDIO DATA arrived with at least one configuration, see the lines above" : "no configuration produced audio bytes");
+    /* EZ-USB port pins: pins 5 and 6 are the decoder's I2C isolation and reset, so only 0-4 */
+    {
+        const int k = best >= 0 ? best : 1;
+        go7007_fw_set_audio(cfg[k].flags, 48000, cfg[k].bclk, cfg[k].main);
+        if (!restart_encoder(g, boot, bl, tmpl, tl)) {
+            say("  EZ-USB port pins, encoder in '%s':\n", cfg[k].name);
+            for (int pin = 0; pin < 5; pin++) {
+                go7007_vendor(g, 0x40, 0x7f00 | (0x7f & ~(1 << pin)), 0, NULL, 0, 0);
+                say("  pin %d low: ", pin);
+                async_probe(g, 8, 16384, 1, 1, 3);
+                go7007_vendor(g, 0x40, 0x7f7f, 0, NULL, 0, 0);
+            }
+            go7007_vendor(g, 0x40, 0x7f00, 0, NULL, 0, 0);
+            say("  pins 0-4 and 7 all low (5, 6 high): ");
+            go7007_vendor(g, 0x40, 0x7f60, 0, NULL, 0, 0);
+            async_probe(g, 8, 16384, 1, 1, 3);
+            go7007_vendor(g, 0x40, 0x7f7f, 0, NULL, 0, 0);
+        }
+    }
+    go7007_fw_set_audio(0, 0, 0, 0);
+    say("end of audio probes\n");
 }
 
 int main(int argc, char **argv)
@@ -1125,6 +1283,10 @@ int main(int argc, char **argv)
                 throughput_probes(g);
                 result("throughput probes", "PASS", "see section 7c");
             }
+            if (raw && fs.ok && have21 && getenv("DIAG_SVIDEO") && go7007_decoder_is_adv7180(g)) {
+                svideo_probes(g);
+                result("s-video probes", "PASS", "see section 7d");
+            }
             if (raw && fs.ok && have21 && getenv("DIAG_PICTURE")) {
                 if (go7007_decoder_is_adv7180(g)) {
                     picture_probes(g);
@@ -1132,6 +1294,10 @@ int main(int argc, char **argv)
                 } else {
                     result("picture probes", "SKIP", "the probes write ADV7180 registers; this unit has another decoder");
                 }
+            }
+            if (raw && getenv("DIAG_AUDIO")) {
+                audio_probes(g, boot, bl, tmpl, tl);
+                result("audio probes", "PASS", "see section 7e");
             }
             if (!raw)
                 result("video stream", "FAIL", "the encoder started but sent no data on endpoint 0x86 (it normally waits for a video signal: check the input scan above)");

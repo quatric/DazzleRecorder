@@ -65,6 +65,8 @@ int go7007_decoder_is_adv7180(go7007_t *g);
 
 /* Build the 720x480 NTSC MJPEG encode firmware from the template (go7007tv.bin from linux-firmware)
  * and send it. The encoder then streams on endpoint 0x86 until go7007_boot() resets it. */
+/* override the audio configuration of the encode firmware built by go7007_start (rate 0 clears it), for the diag */
+void go7007_fw_set_audio(unsigned int flags, int rate, int bclk_div, int main_div);
 int go7007_start(go7007_t *g, const uint8_t *tmpl, size_t tmpl_len);
 
 /* Feed bytes read from endpoint 0x86; fn gets each complete JPEG frame. */
