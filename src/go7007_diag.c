@@ -734,11 +734,26 @@ static void note_audio(void)
 
 static int restart_encoder(go7007_t *g, const uint8_t *boot, size_t bl, const uint8_t *tmpl, size_t tl)
 {
-    int r = go7007_boot(g, boot, bl);
-    if (!r)
-        r = go7007_init_decoder(g);
-    if (!r)
-        r = go7007_start(g, tmpl, tl);
+    int r = 0;
+    for (int attempt = 1; attempt <= 3; attempt++) {
+#ifndef _WIN32
+        alarm(90);
+#endif
+        const char *step = "boot";
+        r = go7007_boot(g, boot, bl);
+        if (!r) {
+            step = "decoder setup";
+            r = go7007_init_decoder(g);
+        }
+        if (!r) {
+            step = "encoder start";
+            r = go7007_start(g, tmpl, tl);
+        }
+        if (!r)
+            return 0;
+        say("(restart attempt %d: %s failed: %s) ", attempt, step, libusb_strerror(r));
+        nanosleep(&(struct timespec){0, 700 * 1000 * 1000}, NULL);
+    }
     return r;
 }
 
@@ -810,7 +825,10 @@ static void audio_probes(go7007_t *g, const uint8_t *boot, size_t bl, const uint
     /* the encoder's own GPIO pins (direction 0x3c82, data 0x3c80): one may mute or enable the audio chip. Full-rate master clocks. */
     {
         go7007_fw_set_audio(0x10101, 48000, 4, 1);
-        if (!restart_encoder(g, boot, bl, tmpl, tl)) {
+        int rr = restart_encoder(g, boot, bl, tmpl, tl);
+        if (rr)
+            say("  GPIO tests skipped: the encoder would not restart (%s)\n", libusb_strerror(rr));
+        if (!rr) {
             uint16_t dir0 = 0, dat0 = 0;
             go7007_read_addr(g, 0x3c82, &dir0);
             go7007_read_addr(g, 0x3c80, &dat0);

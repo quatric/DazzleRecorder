@@ -8,7 +8,7 @@ work=/tmp/dvc170
 mkdir -p "$work" && cd "$work" || exit 2
 rm -f go7007-audio-report.txt dvc170-audio.tgz
 chmod +x "$diag" 2>/dev/null
-DIAG_AUDIO=1 DIAG_AUDIO_QUICK=1 "$diag" 2 go7007-audio-report.txt
+DIAG_AUDIO=1 DIAG_AUDIO_QUICK=1 "$diag" 10 go7007-audio-report.txt
 rc=$?
 tar czf dvc170-audio.tgz go7007-audio-report.txt 2>/dev/null
 echo
