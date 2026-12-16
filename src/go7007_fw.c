@@ -1635,7 +1635,9 @@ int go7007_build_mjpeg_ntsc(const u8 *tmpl, size_t tmpl_len, u8 **fw, int *fwlen
 		.height = 480,
 		.sensor_framerate = 30000,
 		.fps_scale = 1,
-		.bitrate = 1500000,
+		/* MJPEG quality is set by the bitrate: at 1.5 Mbps the quantiser sits at its maximum (steps 62-85, blocky, grainy). On a
+		 * real DVC170: 4 Mbps gives steps ~18 (19 KB/frame), 8 Mbps and up the floor (~4, 30-40 KB/frame) */
+		.bitrate = 6000000,
 		.aspect_ratio = GO7007_RATIO_1_1,
 	};
 	/* GO7007_BITRATE=bits/s: in MJPEG the bitrate sets the quantiser, a low one gives a coarse, blocky picture */
