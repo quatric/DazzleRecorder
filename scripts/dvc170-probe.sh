@@ -15,7 +15,7 @@ work=/tmp/dvc170
 mkdir -p "$work" && cd "$work" || exit 2
 rm -f go7007-pic-*.jpg go7007-frame.jpg go7007-stream.bin go7007-diag-report.txt dvc170-picture.tgz
 chmod +x "$diag" 2>/dev/null
-DIAG_PICTURE=1 DIAG_PICTURE_ADV="$2" "$diag" 5 go7007-diag-report.txt
+DIAG_PICTURE=1 DIAG_PICTURE_ADV="$2" "$diag" 10 go7007-diag-report.txt
 rc=$?
 tar czf dvc170-picture.tgz go7007-diag-report.txt go7007-frame.jpg go7007-pic-*.jpg 2>/dev/null
 echo

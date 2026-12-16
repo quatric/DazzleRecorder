@@ -23,6 +23,17 @@
 
 static FILE *rep;
 
+static long now_ms(void)
+{
+#ifdef _WIN32
+    return (long)GetTickCount();
+#else
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long)(t.tv_sec * 1000L + t.tv_nsec / 1000000L);
+#endif
+}
+
 static void say(const char *fmt, ...)
 {
     va_list ap;
@@ -61,12 +72,15 @@ static struct {
     unsigned meany;
     int saved;
     size_t minlen, maxlen;
+    long t0;
 } fs;
 
 static void on_frame(void *ctx, const uint8_t *jpeg, size_t len)
 {
     (void)ctx;
     fs.frames++;
+    if (fs.frames <= 40)
+        say("  frame %u: %zu bytes, +%ld ms\n", fs.frames, len, now_ms() - fs.t0);
     if (!fs.minlen || len < fs.minlen)
         fs.minlen = len;
     if (len > fs.maxlen)
@@ -195,6 +209,7 @@ static struct {
     uint8_t *prev, *last;
     size_t prevsz, lastlen, lastcap, sumlen;
     int w, h;
+    long t_first, t_last;
 } pc;
 
 static void on_pic(void *ctx, const uint8_t *jpeg, size_t len)
@@ -259,6 +274,9 @@ static void on_pic(void *ctx, const uint8_t *jpeg, size_t len)
         memcpy(pc.last, jpeg, len);
         pc.lastlen = len;
     }
+    pc.t_last = now_ms();
+    if (!pc.used)
+        pc.t_first = pc.t_last;
     pc.sumlen += len;
     pc.used++;
 }
@@ -324,7 +342,7 @@ static void dump_adv(go7007_t *g, const char *label)
     }
 }
 
-/* read the streams until `want` frames after `settle` ones were measured, or 12 s pass */
+/* read the streams until `want` frames after `settle` ones were measured, or 25 s pass (this board has delivered about 1 frame a second) */
 static void pic_run(go7007_t *g, unsigned settle, unsigned want)
 {
     static uint8_t buf[16384], abuf[4096];
@@ -335,7 +353,7 @@ static void pic_run(go7007_t *g, unsigned settle, unsigned want)
     pc.sy = pc.scb = pc.scr = pc.sdev = pc.ssp = pc.stm = 0;
     pc.sumlen = pc.lastlen = 0;
     pc.w = pc.h = 0;
-    for (time_t end = time(NULL) + 12; time(NULL) < end && pc.used < want;) {
+    for (time_t end = time(NULL) + 25; time(NULL) < end && pc.used < want;) {
         int ag = 0, got = 0;
         go7007_read_audio(g, abuf, sizeof abuf, &ag, 20);
         go7007_read_video(g, buf, sizeof buf, &got, 500);
@@ -363,7 +381,7 @@ static void picture_probes(go7007_t *g)
     for (size_t k = 0; k < sizeof keyregs; k++)
         base[k] = 0xee, go7007_i2c_read(g, 0x21, keyregs[k], &base[k]);
     say("\n== 7b. picture probes (DIAG_PICTURE is set) ==\n");
-    say("Keep the camera still and in view of a colourful scene. Each variant: write registers, ~45 frames to settle, then 10 measured.\n");
+    say("Keep the camera still and in view of a colourful scene. Each variant: write registers, skip 3 frames, measure 5 (the encoder may deliver only ~1 frame/s).\n");
     say("Cb/Cr 128 = no colour. 'chroma' = mean distance of Cb and Cr from 128 (colour camera 3-15, grey picture < 1).\n");
     say("grain: 'sp' = pixel-to-pixel luma change, 't' = frame-to-frame luma change (still scene: all of it is noise).\n");
     pc.mj = mjpeg_new();
@@ -403,13 +421,13 @@ static void picture_probes(go7007_t *g)
             continue;
         }
         nanosleep(&(struct timespec){0, 300 * 1000 * 1000}, NULL);
-        pic_run(g, 45, 10);
+        pic_run(g, 3, 5);
         uint8_t s10 = 0xee, s12 = 0xee, s13 = 0xee;
         go7007_i2c_read(g, 0x21, 0x10, &s10);
         go7007_i2c_read(g, 0x21, 0x12, &s12);
         go7007_i2c_read(g, 0x21, 0x13, &s13);
         if (!pc.used) {
-            say("  %-46s st %02x/%02x/%02x: NO FRAMES (%u undecodable)\n", name, s10, s12, s13, pc.bad);
+            say("  %-46s st %02x/%02x/%02x: NO FRAMES in 25 s (%u seen, %u undecodable)\n", name, s10, s12, s13, pc.seen, pc.bad);
             continue;
         }
         const double n = pc.used;
@@ -421,8 +439,9 @@ static void picture_probes(go7007_t *g)
         }
         if (f)
             fclose(f);
-        say("  %-46s st %02x/%02x/%02x Y %3.0f Cb %5.1f Cr %5.1f chroma %5.2f | grain sp %5.2f t %5.2f | %zu B/frame -> %s\n", name, s10,
-            s12, s13, pc.sy / n, pc.scb / n, pc.scr / n, pc.sdev / n, pc.ssp / n, pc.ntm ? pc.stm / pc.ntm : -1.0, (size_t)(pc.sumlen / pc.used), fn);
+        say("  %-46s st %02x/%02x/%02x Y %3.0f Cb %5.1f Cr %5.1f chroma %5.2f | grain sp %5.2f t %5.2f | %zu B/frame %.2f fps -> %s\n", name, s10,
+            s12, s13, pc.sy / n, pc.scb / n, pc.scr / n, pc.sdev / n, pc.ssp / n, pc.ntm ? pc.stm / pc.ntm : -1.0, (size_t)(pc.sumlen / pc.used),
+            pc.used > 1 && pc.t_last > pc.t_first ? (pc.used - 1) * 1000.0 / (double)(pc.t_last - pc.t_first) : 0.0, fn);
         if (!shown_hdr && pc.last) {
             jpeg_facts(pc.last, pc.lastlen);
             shown_hdr = 1;
@@ -885,6 +904,7 @@ int main(int argc, char **argv)
             size_t nfirst = 0;
             unsigned long raw = 0, audio = 0, reads = 0, timeouts = 0;
             time_t end = time(NULL) + secs;
+            fs.t0 = now_ms();
             int lastr = 0;
             while (time(NULL) < end) {
                 int ag = 0;
