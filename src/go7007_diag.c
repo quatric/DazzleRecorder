@@ -356,6 +356,9 @@ static void dump_adv(go7007_t *g, const char *label)
 static void pic_run(go7007_t *g, unsigned settle, unsigned want, int maxs)
 {
     static uint8_t buf[16384], abuf[4096];
+#ifndef _WIN32
+    alarm(90); /* the watchdog counts from the last progress, and every read here is progress */
+#endif
     memset(&pc.seen, 0, sizeof pc.seen);
     pc.settle = settle;
     pc.want = want;
@@ -365,6 +368,9 @@ static void pic_run(go7007_t *g, unsigned settle, unsigned want, int maxs)
     pc.w = pc.h = 0;
     for (time_t end = time(NULL) + maxs; time(NULL) < end && pc.used < pc.want;) {
         int ag = 0, got = 0;
+#ifndef _WIN32
+        alarm(90);
+#endif
         go7007_read_audio(g, abuf, sizeof abuf, &ag, 20);
         go7007_read_video(g, buf, sizeof buf, &got, 500);
         if (got > 0)

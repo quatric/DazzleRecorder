@@ -17,7 +17,13 @@ rm -f go7007-pic-*.jpg go7007-frame*.jpg go7007-stream.bin go7007-diag-report*.t
 chmod +x "$diag" 2>/dev/null
 DIAG_PICTURE=1 DIAG_PICTURE_ADV="$2" "$diag" 10 go7007-diag-report.txt
 rc=$?
-for br in 4000000 8000000 16000000; do
+if [ $rc -ne 0 ]; then
+	echo "the full run failed (exit $rc): replug the DVC170 and run this again; skipping the bitrate runs"
+	br_list=""
+else
+	br_list="4000000 8000000 16000000"
+fi
+for br in $br_list; do
 	echo
 	echo "=== bitrate $br ==="
 	GO7007_BITRATE=$br DIAG_PICTURE=1 DIAG_PICTURE_QUICK=1 "$diag" 10 go7007-diag-report-br$br.txt
