@@ -760,10 +760,11 @@ static void audio_probes(go7007_t *g, const uint8_t *boot, size_t bl, const uint
         {"mode 1, master, bclk 8 main 4", 0x10101, 8, 4},
         {"mode 1, master, bclk 16 main 4", 0x10101, 16, 4},
     };
+    const int quick = getenv("DIAG_AUDIO_QUICK") != NULL; /* only the GPIO tests */
     say("\n== 7e. audio probes (DIAG_AUDIO is set) ==\n");
     say("Play sound into the DVC170's audio jacks. Each configuration: boot, rebuild and start the encoder, read 0x88 for 4 s.\n");
     int best = -1, fails = 0;
-    for (int k = 0; k < (int)(sizeof cfg / sizeof *cfg); k++) {
+    for (int k = 0; k < (quick ? 0 : (int)(sizeof cfg / sizeof *cfg)); k++) {
 #ifndef _WIN32
         alarm(90);
 #endif
@@ -786,7 +787,7 @@ static void audio_probes(go7007_t *g, const uint8_t *boot, size_t bl, const uint
     }
     say("%s\n", best >= 0 ? "AUDIO DATA arrived with at least one configuration, see the lines above" : "no configuration produced audio bytes");
     /* EZ-USB port pins: pins 5 and 6 are the decoder's I2C isolation and reset, so only 0-4 */
-    {
+    if (!quick) {
         const int k = best >= 0 ? best : 1;
         go7007_fw_set_audio(cfg[k].flags, 48000, cfg[k].bclk, cfg[k].main);
         if (!restart_encoder(g, boot, bl, tmpl, tl)) {
@@ -814,6 +815,29 @@ static void audio_probes(go7007_t *g, const uint8_t *boot, size_t bl, const uint
             go7007_read_addr(g, 0x3c82, &dir0);
             go7007_read_addr(g, 0x3c80, &dat0);
             say("  GO7007 GPIO pins (master, bclk 4 main 1): direction 0x3c82=%04x, data 0x3c80=%04x\n", dir0, dat0);
+            /* the direction register reads 0 after boot, which in the Linux driver's use means all outputs, driven by the data
+             * register (00ff: pins 0-7 high). The sweep below that sets direction bits may have made pins inputs rather than
+             * driving them, so first drive pins with the direction left alone: pins 0-7 low one at a time, pins 8-15 high. */
+            say("  GPIO data only, direction left at %04x:\n", dir0);
+            for (int pin = 0; pin < 16; pin++) {
+#ifndef _WIN32
+                alarm(90);
+#endif
+                const uint16_t v = (uint16_t)(pin < 8 ? dat0 & ~(1u << pin) : dat0 | (1u << pin));
+                go7007_write_addr(g, 0x3c80, v);
+                say("  GPIO data %04x: ", v);
+                async_probe(g, 8, 16384, 1, 1, 3);
+                note_audio();
+            }
+            static const uint16_t all[] = {0x0000, 0xffff, 0x00f0, 0x000f};
+            for (size_t k = 0; k < sizeof all / sizeof *all; k++) {
+                go7007_write_addr(g, 0x3c80, all[k]);
+                say("  GPIO data %04x: ", all[k]);
+                async_probe(g, 8, 16384, 1, 1, 3);
+                note_audio();
+            }
+            go7007_write_addr(g, 0x3c80, dat0);
+            say("  GPIO direction bits set one at a time (the earlier sweep):\n");
             for (int pin = 0; pin < 8; pin++) {
                 for (int val = 0; val < 2; val++) {
 #ifndef _WIN32
