@@ -182,6 +182,265 @@ static void on_alarm(int sig)
 }
 #endif
 
+/* ---- picture probes (DIAG_PICTURE=1): with the encoder streaming, change ADV7180 registers one variant at a time, let the
+ * picture settle, and measure the decoded frames: colour present (Cb/Cr away from 128), grain (spatial = pixel-to-pixel
+ * luma change, temporal = frame-to-frame change, meaningful only with a still scene) and the JPEG's own structure.
+ * Each variant's last frame is saved as go7007-pic-NN.jpg. A blue free-run screen tells whether the encoder + JPEG
+ * path keeps colour at all, independent of the camera. */
+static struct {
+    mjpeg_t *mj;
+    unsigned seen, settle, want, used, bad;
+    double sy, scb, scr, sdev, ssp, stm;
+    unsigned ntm;
+    uint8_t *prev, *last;
+    size_t prevsz, lastlen, lastcap, sumlen;
+    int w, h;
+} pc;
+
+static void on_pic(void *ctx, const uint8_t *jpeg, size_t len)
+{
+    (void)ctx;
+    if (++pc.seen <= pc.settle || pc.used >= pc.want)
+        return;
+    int w, h;
+    const uint8_t *yuyv;
+    if (mjpeg_decode_yuyv(pc.mj, jpeg, len, &w, &h, &yuyv)) {
+        pc.bad++;
+        return;
+    }
+    const int w2 = (w + 1) & ~1;
+    const size_t npix = (size_t)w * (size_t)h;
+    if (npix > pc.prevsz) {
+        free(pc.prev);
+        pc.prev = calloc(npix, 1);
+        pc.prevsz = pc.prev ? npix : 0;
+        if (!pc.prev)
+            return;
+    }
+    const int havep = pc.w == w && pc.h == h && pc.used > 0;
+    double y = 0, cb = 0, cr = 0, dev = 0, sp = 0, tm = 0;
+    for (int j = 0; j < h; j++) {
+        const uint8_t *row = yuyv + (size_t)j * w2 * 2;
+        uint8_t *pr = pc.prev + (size_t)j * w;
+        for (int i = 0; i < w; i++) {
+            const int Y = row[i * 2], u = row[(i & ~1) * 2 + 1], v = row[(i & ~1) * 2 + 3];
+            y += Y;
+            cb += u;
+            cr += v;
+            dev += (u > 128 ? u - 128 : 128 - u) + (v > 128 ? v - 128 : 128 - v);
+            if (i + 1 < w) {
+                const int d = Y - row[(i + 1) * 2];
+                sp += d < 0 ? -d : d;
+            }
+            if (havep) {
+                const int d = Y - pr[i];
+                tm += d < 0 ? -d : d;
+            }
+            pr[i] = (uint8_t)Y;
+        }
+    }
+    pc.w = w;
+    pc.h = h;
+    pc.sy += y / (double)npix;
+    pc.scb += cb / (double)npix;
+    pc.scr += cr / (double)npix;
+    pc.sdev += dev / (double)npix;
+    pc.ssp += sp / (double)npix;
+    if (havep) {
+        pc.stm += tm / (double)npix;
+        pc.ntm++;
+    }
+    if (len > pc.lastcap) {
+        free(pc.last);
+        pc.last = malloc(len);
+        pc.lastcap = pc.last ? len : 0;
+    }
+    if (pc.last) {
+        memcpy(pc.last, jpeg, len);
+        pc.lastlen = len;
+    }
+    pc.sumlen += len;
+    pc.used++;
+}
+
+/* what the JPEG header says: size, components and sampling, the first luma quantiser values */
+static void jpeg_facts(const uint8_t *p, size_t n)
+{
+    say("  JPEG header:");
+    size_t i = 2;
+    int ndqt = 0;
+    while (i + 4 <= n && p[i] == 0xff) {
+        const int m = p[i + 1];
+        const size_t L = ((size_t)p[i + 2] << 8) | p[i + 3];
+        if (m == 0xda)
+            break;
+        if (m == 0xdb && i + 4 + 65 <= n) {
+            ndqt++;
+            say(" DQT%d[zigzag 0..7]=", p[i + 4] & 15);
+            for (int k = 0; k < 8; k++)
+                say("%s%d", k ? "," : "", p[i + 5 + k]);
+        } else if ((m == 0xc0 || m == 0xc1) && i + 10 <= n) {
+            const int nc = p[i + 9];
+            say(" SOF%d %dx%d, %d component(s):", m & 15, (p[i + 7] << 8) | p[i + 8], (p[i + 5] << 8) | p[i + 6], nc);
+            for (int c = 0; c < nc && i + 10 + (size_t)c * 3 + 3 <= n; c++)
+                say(" id%d %dx%d/q%d", p[i + 10 + c * 3], p[i + 11 + c * 3] >> 4, p[i + 11 + c * 3] & 15, p[i + 12 + c * 3]);
+        }
+        i += 2 + L;
+    }
+    say(" (%d DQT)\n", ndqt);
+}
+
+static int apply_spec(go7007_t *g, const char *e)
+{
+    while (e && *e) {
+        unsigned reg, val;
+        int n = 0;
+        uint8_t cur = 0;
+        if (sscanf(e, "%x=%x%n", &reg, &val, &n) == 2) {
+            go7007_i2c_write(g, 0x21, (uint8_t)reg, (uint8_t)val);
+        } else if (sscanf(e, "%x.hi=%x%n", &reg, &val, &n) == 2) { /* replace the high nibble only (video standard select in 0x00) */
+            go7007_i2c_read(g, 0x21, (uint8_t)reg, &cur);
+            go7007_i2c_write(g, 0x21, (uint8_t)reg, (uint8_t)((cur & 15) | (val << 4)));
+        } else {
+            return -1;
+        }
+        e += n;
+        while (*e == ',' || *e == ' ')
+            e++;
+    }
+    return 0;
+}
+
+static void dump_adv(go7007_t *g, const char *label)
+{
+    say("  ADV7180 register map %s (ee = no answer):\n", label);
+    for (int base = 0; base < 256; base += 16) {
+        say("    %02x:", base);
+        for (int k = 0; k < 16; k++) {
+            uint8_t v;
+            say(" %02x", go7007_i2c_read(g, 0x21, (uint8_t)(base + k), &v) ? 0xee : v);
+        }
+        say("\n");
+    }
+}
+
+/* read the streams until `want` frames after `settle` ones were measured, or 12 s pass */
+static void pic_run(go7007_t *g, unsigned settle, unsigned want)
+{
+    static uint8_t buf[16384], abuf[4096];
+    memset(&pc.seen, 0, sizeof pc.seen);
+    pc.settle = settle;
+    pc.want = want;
+    pc.used = pc.bad = pc.ntm = 0;
+    pc.sy = pc.scb = pc.scr = pc.sdev = pc.ssp = pc.stm = 0;
+    pc.sumlen = pc.lastlen = 0;
+    pc.w = pc.h = 0;
+    for (time_t end = time(NULL) + 12; time(NULL) < end && pc.used < want;) {
+        int ag = 0, got = 0;
+        go7007_read_audio(g, abuf, sizeof abuf, &ag, 20);
+        go7007_read_video(g, buf, sizeof buf, &got, 500);
+        if (got > 0)
+            go7007_feed(g, buf, (size_t)got, on_pic, NULL);
+    }
+}
+
+static void picture_probes(go7007_t *g)
+{
+    static const struct { const char *name, *regs; } fixed[] = {
+        {"baseline (the apps' setup)", ""},
+        {"NTSC-M forced (0x00 hi=5)", "00.hi=5"},
+        {"NTSC-J forced (0x00 hi=4)", "00.hi=4"},
+        {"autodetect PAL-BG/NTSC-J/SECAM (0x00 hi=0)", "00.hi=0"},
+        {"saturation max (e3=ff e4=ff)", "e3=ff,e4=ff"},
+        {"contrast high (08=c0)", "08=c0"},
+        {"BT.656-3 timing (04=45)", "04=45"},
+        {"04=45 and e6=04 (ghost image test)", "04=45,e6=04"},
+        {"free-run blue screen, input ignored (0c=37)", "0c=37"},
+        {"free-run, other default colour (0c=37 0d=3c)", "0c=37,0d=3c"},
+    };
+    static const uint8_t keyregs[] = {0x00, 0x04, 0x08, 0x0a, 0x0b, 0x0c, 0x0d, 0xe3, 0xe4, 0xe6};
+    uint8_t base[sizeof keyregs];
+    for (size_t k = 0; k < sizeof keyregs; k++)
+        base[k] = 0xee, go7007_i2c_read(g, 0x21, keyregs[k], &base[k]);
+    say("\n== 7b. picture probes (DIAG_PICTURE is set) ==\n");
+    say("Keep the camera still and in view of a colourful scene. Each variant: write registers, ~45 frames to settle, then 10 measured.\n");
+    say("Cb/Cr 128 = no colour. 'chroma' = mean distance of Cb and Cr from 128 (colour camera 3-15, grey picture < 1).\n");
+    say("grain: 'sp' = pixel-to-pixel luma change, 't' = frame-to-frame luma change (still scene: all of it is noise).\n");
+    pc.mj = mjpeg_new();
+    dump_adv(g, "at the start of the probes");
+    const char *custom = getenv("DIAG_PICTURE_ADV"); /* "04=45;0c=37,0d=1c": more variants without a rebuild, ';' separates them */
+    char cbuf[512];
+    snprintf(cbuf, sizeof cbuf, "%s", custom ? custom : "");
+    const char *cvar[16];
+    int ncv = 0;
+    for (char *s = cbuf; *s && ncv < 16;) {
+        cvar[ncv++] = s;
+        while (*s && *s != ';')
+            s++;
+        if (*s)
+            *s++ = 0;
+    }
+    const int nfixed = (int)(sizeof fixed / sizeof fixed[0]);
+    int shown_hdr = 0;
+    for (int v = 0; v < nfixed + ncv; v++) {
+        char name[96];
+        const char *regs;
+        if (v < nfixed) {
+            snprintf(name, sizeof name, "%s", fixed[v].name);
+            regs = fixed[v].regs;
+        } else {
+            snprintf(name, sizeof name, "custom: %s", cvar[v - nfixed]);
+            regs = cvar[v - nfixed];
+        }
+#ifndef _WIN32
+        alarm(90);
+#endif
+        for (size_t k = 0; k < sizeof keyregs; k++)
+            if (base[k] != 0xee)
+                go7007_i2c_write(g, 0x21, keyregs[k], base[k]);
+        if (apply_spec(g, regs)) {
+            say("  %-46s bad register list \"%s\" (use 04=45,0c.hi=3 style)\n", name, regs);
+            continue;
+        }
+        nanosleep(&(struct timespec){0, 300 * 1000 * 1000}, NULL);
+        pic_run(g, 45, 10);
+        uint8_t s10 = 0xee, s12 = 0xee, s13 = 0xee;
+        go7007_i2c_read(g, 0x21, 0x10, &s10);
+        go7007_i2c_read(g, 0x21, 0x12, &s12);
+        go7007_i2c_read(g, 0x21, 0x13, &s13);
+        if (!pc.used) {
+            say("  %-46s st %02x/%02x/%02x: NO FRAMES (%u undecodable)\n", name, s10, s12, s13, pc.bad);
+            continue;
+        }
+        const double n = pc.used;
+        char fn[40];
+        snprintf(fn, sizeof fn, "go7007-pic-%02d.jpg", v);
+        FILE *f = fopen(fn, "wb");
+        if (f && pc.last) {
+            fwrite(pc.last, 1, pc.lastlen, f);
+        }
+        if (f)
+            fclose(f);
+        say("  %-46s st %02x/%02x/%02x Y %3.0f Cb %5.1f Cr %5.1f chroma %5.2f | grain sp %5.2f t %5.2f | %zu B/frame -> %s\n", name, s10,
+            s12, s13, pc.sy / n, pc.scb / n, pc.scr / n, pc.sdev / n, pc.ssp / n, pc.ntm ? pc.stm / pc.ntm : -1.0, (size_t)(pc.sumlen / pc.used), fn);
+        if (!shown_hdr && pc.last) {
+            jpeg_facts(pc.last, pc.lastlen);
+            shown_hdr = 1;
+        }
+    }
+    for (size_t k = 0; k < sizeof keyregs; k++)
+        if (base[k] != 0xee)
+            go7007_i2c_write(g, 0x21, keyregs[k], base[k]);
+    dump_adv(g, "after the probes (registers restored)");
+    say("st = ADV7180 status 0x10/0x12/0x13. Send go7007-pic-*.jpg and the report.\n");
+    mjpeg_free(pc.mj);
+    pc.mj = NULL;
+    free(pc.prev);
+    free(pc.last);
+    pc.prev = pc.last = NULL;
+    pc.prevsz = pc.lastcap = 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 5 || (argc > 1 && atoi(argv[1]) < 1)) {
@@ -667,6 +926,14 @@ int main(int argc, char **argv)
                 say(", picture %dx%d, mean luma %u (16 = black, 235 = white)", fs.w, fs.h, fs.meany);
             say("\nfiles written for the report: go7007-stream.bin (raw video endpoint, up to 4 MB), go7007-frame.jpg\n");
             mjpeg_free(fs.mj);
+            if (raw && fs.ok && have21 && getenv("DIAG_PICTURE")) {
+                if (go7007_decoder_is_adv7180(g)) {
+                    picture_probes(g);
+                    result("picture probes", "PASS", "see section 7b");
+                } else {
+                    result("picture probes", "SKIP", "the probes write ADV7180 registers; this unit has another decoder");
+                }
+            }
             if (!raw)
                 result("video stream", "FAIL", "the encoder started but sent no data on endpoint 0x86 (it normally waits for a video signal: check the input scan above)");
             else if (!fs.frames)
