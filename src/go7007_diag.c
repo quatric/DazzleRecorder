@@ -18,6 +18,7 @@
 #include <time.h>
 #ifndef _WIN32
 #include <signal.h>
+#include <sys/time.h>
 #include <unistd.h>
 #endif
 
@@ -28,9 +29,9 @@ static long now_ms(void)
 #ifdef _WIN32
     return (long)GetTickCount();
 #else
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (long)(t.tv_sec * 1000L + t.tv_nsec / 1000000L);
+    struct timeval t; /* not clock_gettime: macOS before 10.12 lacks it */
+    gettimeofday(&t, NULL);
+    return (long)(t.tv_sec * 1000L + t.tv_usec / 1000L);
 #endif
 }
 
