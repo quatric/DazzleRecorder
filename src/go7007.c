@@ -211,6 +211,12 @@ int go7007_i2c_write(go7007_t *g, uint8_t addr, uint8_t reg, uint8_t val)
     return go7007_write_addr(g, I2C_DEVUP, (uint16_t)(addr << 9));
 }
 
+void go7007_usb(go7007_t *g, void **ctx, void **handle)
+{
+    *ctx = g->ctx;
+    *handle = g->h;
+}
+
 int go7007_read_video(go7007_t *g, uint8_t *buf, int len, int *got, unsigned timeout_ms)
 {
     *got = 0;

@@ -39,6 +39,8 @@ int go7007_i2c_read(go7007_t *g, uint8_t addr, uint8_t reg, uint8_t *val);
 int go7007_i2c_write(go7007_t *g, uint8_t addr, uint8_t reg, uint8_t val);
 
 /* Video (endpoint 0x86) and audio (0x88) bulk data; returns a libusb error or 0. */
+/* the libusb context and device handle, for the diag's raw throughput experiments (both void *) */
+void go7007_usb(go7007_t *g, void **ctx, void **handle);
 int go7007_read_video(go7007_t *g, uint8_t *buf, int len, int *got, unsigned timeout_ms);
 int go7007_read_audio(go7007_t *g, uint8_t *buf, int len, int *got, unsigned timeout_ms);
 

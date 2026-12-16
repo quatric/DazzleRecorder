@@ -506,6 +506,139 @@ static void picture_probes(go7007_t *g)
     pc.prevsz = pc.lastcap = 0;
 }
 
+
+/* ---- throughput probes (DIAG_THROUGHPUT=1): the encoder has been delivering only 8-10 KB/s whatever the bitrate, and the
+ * picture lags a register write by ~35 frames, so the host's read path is suspected. With the encoder streaming, measure
+ * bytes/s of the video endpoint with synchronous reads of different sizes, then with Linux-style queues of outstanding
+ * asynchronous transfers (8 x 16 KB on 0x86), then also draining the interrupt endpoint 0x84 and the audio endpoint 0x88. */
+struct atx {
+    unsigned long bytes, done, errs;
+    int active, stop, kind; /* 0 video, 1 audio, 2 interrupt */
+    unsigned nev;
+    char ev[12][24];
+};
+
+static void LIBUSB_CALL on_atx(struct libusb_transfer *t)
+{
+    struct atx *a = t->user_data;
+    if (t->status == LIBUSB_TRANSFER_COMPLETED || t->status == LIBUSB_TRANSFER_TIMED_OUT) {
+        a->bytes += (unsigned long)t->actual_length;
+        a->done++;
+        if (a->kind == 2 && t->actual_length >= 4 && a->nev < 12)
+            snprintf(a->ev[a->nev++], sizeof a->ev[0], "%02x%02x,%02x%02x", t->buffer[1], t->buffer[0], t->buffer[3], t->buffer[2]);
+        if (!a->stop && libusb_submit_transfer(t) == 0)
+            return;
+    } else if (t->status != LIBUSB_TRANSFER_CANCELLED) {
+        a->errs++;
+    }
+    a->active--;
+}
+
+static void sync_probe(go7007_t *g, int size, int secs, int with_audio)
+{
+    static uint8_t buf[262144], abuf[4096];
+    unsigned long bytes = 0, reads = 0;
+    long t0 = now_ms(), longest = 0;
+    while (now_ms() - t0 < secs * 1000L) {
+#ifndef _WIN32
+        alarm(90);
+#endif
+        int got = 0, ag = 0;
+        if (with_audio)
+            go7007_read_audio(g, abuf, sizeof abuf, &ag, 50);
+        long r0 = now_ms();
+        go7007_read_video(g, buf, size, &got, 1000);
+        long dt = now_ms() - r0;
+        if (dt > longest)
+            longest = dt;
+        bytes += (unsigned long)got;
+        reads++;
+    }
+    long el = now_ms() - t0;
+    say("  sync reads of %6d B%s: %8lu bytes in %lu reads over %ld ms = %6.1f KB/s (longest read %ld ms)\n", size, with_audio ? " + audio poll" : "              ",
+        bytes, reads, el, (double)bytes / 1.024 / (double)el, longest);
+}
+
+static void async_probe(go7007_t *g, int nvid, int size, int with_intr, int with_audio, int secs)
+{
+    void *vctx, *vh;
+    go7007_usb(g, &vctx, &vh);
+    struct libusb_transfer *tx[32];
+    struct atx st[3];
+    int n = 0;
+    memset(st, 0, sizeof st);
+    st[0].kind = 0;
+    st[1].kind = 1;
+    st[2].kind = 2;
+    for (int k = 0; k < nvid + (with_intr ? 1 : 0) + (with_audio ? 8 : 0) && n < 32; k++) {
+        const int kind = k < nvid ? 0 : k == nvid && with_intr ? 2 : 1;
+        const int len = kind == 0 ? size : kind == 1 ? 4096 : 16;
+        struct libusb_transfer *t = libusb_alloc_transfer(0);
+        uint8_t *b = malloc((size_t)len);
+        if (!t || !b)
+            break;
+        if (kind == 2)
+            libusb_fill_interrupt_transfer(t, vh, 0x84, b, len, on_atx, &st[2], 0);
+        else
+            libusb_fill_bulk_transfer(t, vh, kind == 0 ? 0x86 : 0x88, b, len, on_atx, &st[kind], 0);
+        t->flags = LIBUSB_TRANSFER_FREE_BUFFER;
+        if (libusb_submit_transfer(t)) {
+            libusb_free_transfer(t);
+            continue;
+        }
+        st[kind].active++;
+        tx[n++] = t;
+    }
+    long t0 = now_ms();
+    while (now_ms() - t0 < secs * 1000L) {
+        struct timeval tv = {0, 100000};
+#ifndef _WIN32
+        alarm(90);
+#endif
+        libusb_handle_events_timeout(vctx, &tv);
+    }
+    long el = now_ms() - t0;
+    for (int k = 0; k < 3; k++)
+        st[k].stop = 1;
+    for (int k = 0; k < n; k++)
+        libusb_cancel_transfer(tx[k]);
+    for (long w = now_ms(); (st[0].active || st[1].active || st[2].active) && now_ms() - w < 4000;) {
+        struct timeval tv = {0, 100000};
+#ifndef _WIN32
+        alarm(90);
+#endif
+        libusb_handle_events_timeout(vctx, &tv);
+    }
+    say("  async: %d x %5d B video%s%s: video %8lu bytes in %lu transfers over %ld ms = %6.1f KB/s", nvid, size, with_intr ? " + interrupt ep" : "",
+        with_audio ? " + 8 audio" : "", st[0].bytes, st[0].done, el, (double)st[0].bytes / 1.024 / (double)el);
+    if (with_audio)
+        say(", audio %lu bytes", st[1].bytes);
+    if (with_intr) {
+        say(", %lu interrupt events:", st[2].done);
+        for (unsigned k = 0; k < st[2].nev; k++)
+            say(" (%s)", st[2].ev[k]);
+    }
+    if (st[0].errs || st[1].errs || st[2].errs)
+        say(" [errors %lu/%lu/%lu]", st[0].errs, st[1].errs, st[2].errs);
+    say("\n");
+    if (st[0].active || st[1].active || st[2].active)
+        say("  (%d transfers did not cancel in time)\n", st[0].active + st[1].active + st[2].active);
+}
+
+static void throughput_probes(go7007_t *g)
+{
+    say("\n== 7c. throughput probes (DIAG_THROUGHPUT is set), 6 s each, encoder streaming ==\n");
+    say("The stream test above got about 8-10 KB/s. A working path should reach hundreds of KB/s.\n");
+    sync_probe(g, 512, 6, 0);
+    sync_probe(g, 16384, 6, 0);
+    sync_probe(g, 16384, 6, 1);
+    sync_probe(g, 262144, 6, 0);
+    async_probe(g, 8, 16384, 0, 0, 6);
+    async_probe(g, 8, 16384, 1, 1, 6);
+    async_probe(g, 4, 65536, 1, 1, 6);
+    say("end of throughput probes\n");
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 5 || (argc > 1 && atoi(argv[1]) < 1)) {
@@ -992,6 +1125,10 @@ int main(int argc, char **argv)
                 say(", picture %dx%d, mean luma %u (16 = black, 235 = white)", fs.w, fs.h, fs.meany);
             say("\nfiles written for the report: go7007-stream.bin (raw video endpoint, up to 4 MB), go7007-frame.jpg\n");
             mjpeg_free(fs.mj);
+            if (raw && getenv("DIAG_THROUGHPUT")) {
+                throughput_probes(g);
+                result("throughput probes", "PASS", "see section 7c");
+            }
             if (raw && fs.ok && have21 && getenv("DIAG_PICTURE")) {
                 if (go7007_decoder_is_adv7180(g)) {
                     picture_probes(g);
