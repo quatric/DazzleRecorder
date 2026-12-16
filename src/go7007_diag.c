@@ -1262,6 +1262,69 @@ int main(int argc, char **argv)
         result("saa7113 setup", "PASS", "see the status lines above; the stream test below uses this setup");
     }
 
+    if (getenv("DIAG_I2CMAP")) {
+        /* Read-only: for every 7-bit address do the controller's read cycle (as go7007_i2c_read does, register 0) and
+         * record the data AND the controller's status register 0x1402 afterwards. Write-only chips (most audio codecs) read
+         * 0xff, but an address that acknowledges may leave a different status than an empty one. Nothing is written to
+         * any device. */
+        say("== 6i. I2C acknowledge map (DIAG_I2CMAP is set) ==\n");
+        static uint16_t stat[128], stat2[128];
+        static uint8_t data[128];
+        static int ok[128];
+        for (int addr = 0x03; addr < 0x78; addr++) {
+#ifndef _WIN32
+            alarm(90);
+#endif
+            uint16_t st = 0, d = 0;
+            int w = 0;
+            for (; w < 10; w++) {
+                if (go7007_read_addr(g, 0x1402, &st) || !(st & 7))
+                    break;
+                nanosleep(&(struct timespec){0, 20 * 1000 * 1000}, NULL);
+            }
+            go7007_write_addr(g, 0x1406, 0);
+            go7007_write_addr(g, 0x1408, 0);
+            go7007_read_addr(g, 0x1409, &d);
+            go7007_write_addr(g, 0x1407, (uint16_t)((addr << 9) | 0x0100));
+            int ready = 0;
+            for (w = 0; w < 10; w++) {
+                nanosleep(&(struct timespec){0, 5 * 1000 * 1000}, NULL);
+                if (go7007_read_addr(g, 0x1402, &st))
+                    break;
+                if (st & 8) {
+                    ready = 1;
+                    break;
+                }
+            }
+            go7007_read_addr(g, 0x1409, &d);
+            go7007_read_addr(g, 0x1402, &stat2[addr]);
+            stat[addr] = st;
+            data[addr] = (uint8_t)d;
+            ok[addr] = ready;
+        }
+        /* the most common (status, data) pair is "nothing there" */
+        int bestn = 0;
+        uint16_t modal = 0, modal2 = 0;
+        for (int a1 = 0x03; a1 < 0x78; a1++) {
+            int n = 0;
+            for (int a2 = 0x03; a2 < 0x78; a2++)
+                n += stat[a2] == stat[a1] && stat2[a2] == stat2[a1];
+            if (n > bestn)
+                bestn = n, modal = stat[a1], modal2 = stat2[a1];
+        }
+        say("typical empty address: status while reading %04x, after %04x, data ff (%d of %d addresses look like that)\n", modal, modal2, bestn, 0x78 - 0x03);
+        int odd = 0;
+        for (int addr = 0x03; addr < 0x78; addr++) {
+            if (stat[addr] != modal || stat2[addr] != modal2 || data[addr] != 0xff || !ok[addr]) {
+                say("  0x%02x: data %02x, status %04x then %04x%s%s\n", addr, data[addr], stat[addr], stat2[addr], ok[addr] ? "" : " (never ready)",
+                    addr == 0x21 ? "   <- the ADV7180" : "   <- DIFFERENT from an empty address");
+                odd++;
+            }
+        }
+        say("%d address(es) differ from the empty pattern\n", odd);
+        result("i2c ack map", "PASS", "see section 6i");
+    }
+
     say("== 7. encoder start and stream (%d s) ==\n", secs);
     if (!tmpl) {
         result("encoder", "SKIP", "no go7007tv.bin given");
