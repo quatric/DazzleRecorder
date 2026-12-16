@@ -427,7 +427,7 @@ int go7007_init_decoder(go7007_t *g)
 
 int go7007_set_input(go7007_t *g, int svideo)
 {
-    if (g->adv) /* composite seen on INSEL 4; shortcut: S-Video INSEL 6 is a guess until a Y/C source is scanned */
+    if (g->adv) /* composite jack = INSEL 4 (AIN5), S-Video jack = INSEL 6 (Y/C pair 1): both confirmed on a real DVC170 with a VCR */
         return rmw(g, 0x00, 0xf0, svideo ? 6 : 4);
     /* saa711x_s_routing: analog mode 0 = composite on AI11, 6 = S-Video; the chroma trap is bypassed for S-Video */
     int r = rmw(g, 0x02, 0xf0, svideo ? 6 : 0);

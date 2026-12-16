@@ -574,6 +574,8 @@ static void sync_probe(go7007_t *g, int size, int secs, int with_audio)
 }
 
 static unsigned long ap_abytes; /* audio bytes seen by the last async_probe */
+static int ap_apeak;            /* and their peak amplitude */
+static int audio_seen;          /* any non-zero audio sample during the audio probes */
 
 static void async_probe(go7007_t *g, int nvid, int size, int with_intr, int with_audio, int secs)
 {
@@ -628,6 +630,7 @@ static void async_probe(go7007_t *g, int nvid, int size, int with_intr, int with
     say("  async: %d x %5d B video%s%s: video %8lu bytes in %lu transfers over %ld ms = %6.1f KB/s", nvid, size, with_intr ? " + interrupt ep" : "",
         with_audio ? " + 8 audio" : "", st[0].bytes, st[0].done, el, (double)st[0].bytes / 1.024 / (double)el);
     ap_abytes = st[1].bytes;
+    ap_apeak = st[1].apeak;
     if (with_audio) {
         say(", audio %lu bytes", st[1].bytes);
         if (st[1].bytes) {
@@ -721,6 +724,14 @@ static void svideo_probes(go7007_t *g)
  * clock dividers; the encode firmware is rebuilt and restarted for each), then pull the EZ-USB port pins 0-4 low one at a
  * time (one may enable or select the audio chip), each time looking for any bytes on 0x88. Play sound into the DVC170's
  * audio jacks first. */
+static void note_audio(void)
+{
+    if (ap_apeak) {
+        audio_seen = 1;
+        say("      <-- NON-ZERO AUDIO, peak %d\n", ap_apeak);
+    }
+}
+
 static int restart_encoder(go7007_t *g, const uint8_t *boot, size_t bl, const uint8_t *tmpl, size_t tl)
 {
     int r = go7007_boot(g, boot, bl);
@@ -769,6 +780,7 @@ static void audio_probes(go7007_t *g, const uint8_t *boot, size_t bl, const uint
         }
         fails = 0;
         async_probe(g, 8, 16384, 1, 1, 4);
+        note_audio();
         if (ap_abytes && best < 0)
             best = k;
     }
@@ -783,15 +795,43 @@ static void audio_probes(go7007_t *g, const uint8_t *boot, size_t bl, const uint
                 go7007_vendor(g, 0x40, 0x7f00 | (0x7f & ~(1 << pin)), 0, NULL, 0, 0);
                 say("  pin %d low: ", pin);
                 async_probe(g, 8, 16384, 1, 1, 3);
+                note_audio();
                 go7007_vendor(g, 0x40, 0x7f7f, 0, NULL, 0, 0);
             }
             go7007_vendor(g, 0x40, 0x7f00, 0, NULL, 0, 0);
             say("  pins 0-4 and 7 all low (5, 6 high): ");
             go7007_vendor(g, 0x40, 0x7f60, 0, NULL, 0, 0);
             async_probe(g, 8, 16384, 1, 1, 3);
+            note_audio();
             go7007_vendor(g, 0x40, 0x7f7f, 0, NULL, 0, 0);
         }
     }
+    /* the encoder's own GPIO pins (direction 0x3c82, data 0x3c80): one may mute or enable the audio chip. Full-rate master clocks. */
+    {
+        go7007_fw_set_audio(0x10101, 48000, 4, 1);
+        if (!restart_encoder(g, boot, bl, tmpl, tl)) {
+            uint16_t dir0 = 0, dat0 = 0;
+            go7007_read_addr(g, 0x3c82, &dir0);
+            go7007_read_addr(g, 0x3c80, &dat0);
+            say("  GO7007 GPIO pins (master, bclk 4 main 1): direction 0x3c82=%04x, data 0x3c80=%04x\n", dir0, dat0);
+            for (int pin = 0; pin < 8; pin++) {
+                for (int val = 0; val < 2; val++) {
+#ifndef _WIN32
+                    alarm(90);
+#endif
+                    go7007_write_addr(g, 0x3c82, (uint16_t)(dir0 | 1u << pin));
+                    go7007_write_addr(g, 0x3c80, (uint16_t)((dat0 & ~(1u << pin)) | ((unsigned)val << pin)));
+                    say("  GPIO pin %d = %d: ", pin, val);
+                    async_probe(g, 8, 16384, 1, 1, 3);
+                    note_audio();
+                }
+                go7007_write_addr(g, 0x3c80, dat0);
+                go7007_write_addr(g, 0x3c82, dir0);
+            }
+            go7007_init_decoder(g);
+        }
+    }
+    say("%s\n", audio_seen ? "NON-ZERO AUDIO was seen: see the marked lines" : "every audio sample in every test was exactly zero");
     go7007_fw_set_audio(0, 0, 0, 0);
     say("end of audio probes\n");
 }
@@ -965,7 +1005,7 @@ int main(int argc, char **argv)
     if (have21) {
         const int is_adv = go7007_decoder_is_adv7180(g);
         say("mode: lock (input names for the %s)\n", is_adv ? "ADV7180: composite AIN1-6, S-Video AIN1/2, 3/4, 5/6" : "SAA7115");
-        int best = -1;
+        int best = -1, bestc = -1; /* first input that locks, and first that locks with colour (ADV7180 status bit 2) */
         for (int mode = 0; mode < (is_adv ? 9 : 10); mode++) {
             uint8_t st = 0, raw = 0xee;
             go7007_set_input_mode(g, mode);
@@ -984,6 +1024,12 @@ int main(int argc, char **argv)
                     live ? "lock" : "none", live ? "   <- picture" : "");
             if (live && best < 0)
                 best = mode;
+            if (live && is_adv && (raw & 4) && bestc < 0)
+                bestc = mode;
+        }
+        if (is_adv && bestc >= 0 && bestc != best) {
+            say("input %d locks first but without colour (luma only: another source is on the S-Video jack?); streaming from input %d, which has colour\n", best, bestc);
+            best = bestc;
         }
         go7007_set_input(g, 0); /* the apps' composite input */
         if (best >= 0 && best != (go7007_decoder_is_adv7180(g) ? 4 : 0))
