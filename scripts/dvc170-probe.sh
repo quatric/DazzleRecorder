@@ -3,21 +3,28 @@
 #
 #   dvc170-probe.sh [path/to/go7007-diag] [extra register variants]
 #
-# Replug the DVC170 first (one run per plug-in), point the camera at a still, colourful scene, then run this.
-# It runs go7007-diag with the picture probes (DIAG_PICTURE=1), and packs the report and every saved frame into
-# dvc170-picture.tgz in the work directory (/tmp/dvc170), ready to scp back.
-#
-# The optional second argument adds ADV7180 register variants, ';' between variants and ',' between writes:
+# Point the camera at a still, colourful scene, then run this. Runs without a replug between them are fine (every
+# run boots the encoder afresh). It makes:
+#   1. a full run with the picture probes (DIAG_PICTURE=1): decoder register variants and the register-write lag
+#   2. quick runs at higher MJPEG bitrates (GO7007_BITRATE), to see whether the quantiser, frame rate and colour change
+# and packs the reports and every saved frame into dvc170-picture.tgz in /tmp/dvc170, ready to scp back.
+# The optional second argument adds ADV7180 register variants to run 1: ';' between variants, ',' between writes:
 #   dvc170-probe.sh /tmp/go7007-diag "04=45;0c.hi=3,17=41"
-# ('0c.hi=3' replaces only the high nibble of register 0x0c.)
 diag=${1:-/tmp/go7007-diag}
 work=/tmp/dvc170
 mkdir -p "$work" && cd "$work" || exit 2
-rm -f go7007-pic-*.jpg go7007-frame.jpg go7007-stream.bin go7007-diag-report.txt dvc170-picture.tgz
+rm -f go7007-pic-*.jpg go7007-frame*.jpg go7007-stream.bin go7007-diag-report*.txt dvc170-picture.tgz
 chmod +x "$diag" 2>/dev/null
 DIAG_PICTURE=1 DIAG_PICTURE_ADV="$2" "$diag" 10 go7007-diag-report.txt
 rc=$?
-tar czf dvc170-picture.tgz go7007-diag-report.txt go7007-frame.jpg go7007-pic-*.jpg 2>/dev/null
+for br in 4000000 8000000 16000000; do
+	echo
+	echo "=== bitrate $br ==="
+	GO7007_BITRATE=$br DIAG_PICTURE=1 DIAG_PICTURE_QUICK=1 "$diag" 10 go7007-diag-report-br$br.txt
+	mv go7007-pic-00.jpg go7007-pic-br$br.jpg 2>/dev/null
+	mv go7007-frame.jpg go7007-frame-br$br.jpg 2>/dev/null
+done
+tar czf dvc170-picture.tgz go7007-diag-report*.txt go7007-frame*.jpg go7007-pic-*.jpg 2>/dev/null
 echo
 echo "exit code $rc; results in $work/dvc170-picture.tgz:"
 ls -l "$work"/dvc170-picture.tgz 2>/dev/null

@@ -211,6 +211,8 @@ static struct {
     size_t prevsz, lastlen, lastcap, sumlen;
     int w, h;
     long t_first, t_last;
+    double cbseq[64], cb0; /* mean Cb of each measured frame; stop_mode 1: stop when Cb moves >10 from cb0, 2: when back within 4 */
+    int stop_mode;
 } pc;
 
 static void on_pic(void *ctx, const uint8_t *jpeg, size_t len)
@@ -257,6 +259,13 @@ static void on_pic(void *ctx, const uint8_t *jpeg, size_t len)
     }
     pc.w = w;
     pc.h = h;
+    {
+        const double cbm = cb / (double)npix, dd = cbm > pc.cb0 ? cbm - pc.cb0 : pc.cb0 - cbm;
+        if (pc.used < 64)
+            pc.cbseq[pc.used] = cbm;
+        if ((pc.stop_mode == 1 && dd > 10) || (pc.stop_mode == 2 && dd < 4))
+            pc.want = pc.used + 1;
+    }
     pc.sy += y / (double)npix;
     pc.scb += cb / (double)npix;
     pc.scr += cr / (double)npix;
@@ -344,7 +353,7 @@ static void dump_adv(go7007_t *g, const char *label)
 }
 
 /* read the streams until `want` frames after `settle` ones were measured, or 25 s pass (this board has delivered about 1 frame a second) */
-static void pic_run(go7007_t *g, unsigned settle, unsigned want)
+static void pic_run(go7007_t *g, unsigned settle, unsigned want, int maxs)
 {
     static uint8_t buf[16384], abuf[4096];
     memset(&pc.seen, 0, sizeof pc.seen);
@@ -354,7 +363,7 @@ static void pic_run(go7007_t *g, unsigned settle, unsigned want)
     pc.sy = pc.scb = pc.scr = pc.sdev = pc.ssp = pc.stm = 0;
     pc.sumlen = pc.lastlen = 0;
     pc.w = pc.h = 0;
-    for (time_t end = time(NULL) + 25; time(NULL) < end && pc.used < want;) {
+    for (time_t end = time(NULL) + maxs; time(NULL) < end && pc.used < pc.want;) {
         int ag = 0, got = 0;
         go7007_read_audio(g, abuf, sizeof abuf, &ag, 20);
         go7007_read_video(g, buf, sizeof buf, &got, 500);
@@ -386,7 +395,36 @@ static void picture_probes(go7007_t *g)
     say("Cb/Cr 128 = no colour. 'chroma' = mean distance of Cb and Cr from 128 (colour camera 3-15, grey picture < 1).\n");
     say("grain: 'sp' = pixel-to-pixel luma change, 't' = frame-to-frame luma change (still scene: all of it is noise).\n");
     pc.mj = mjpeg_new();
-    dump_adv(g, "at the start of the probes");
+    const int quick = getenv("DIAG_PICTURE_QUICK") != NULL; /* baseline only, no register dumps (used by the bitrate runs) */
+    unsigned settle = 3;
+    if (!quick) {
+        dump_adv(g, "at the start of the probes");
+        /* how many frames the picture lags a register write: force the free-run colour screen and count frames until Cb moves */
+        pic_run(g, 2, 2, 25);
+        pc.cb0 = pc.used ? (pc.cbseq[0] + pc.cbseq[pc.used > 1 ? 1 : 0]) / 2 : 128;
+        say("  latency test: mean Cb of the camera picture %.1f; now forcing the free-run screen (0c=37)\n", pc.cb0);
+        go7007_i2c_write(g, 0x21, 0x0c, 0x37);
+        pc.stop_mode = 1;
+        pic_run(g, 0, 60, 60);
+        pc.stop_mode = 0;
+        unsigned lat = pc.used;
+        say("  mean Cb per frame after the write:");
+        for (unsigned k = 0; k < pc.used && k < 64; k++)
+            say(" %.0f", pc.cbseq[k]);
+        const double lastcb = pc.used ? pc.cbseq[pc.used - 1] : pc.cb0, moved = lastcb > pc.cb0 ? lastcb - pc.cb0 : pc.cb0 - lastcb;
+        if (moved > 10) {
+            say("\n  the picture changed on frame %u (%.1f s at the measured rate): that is the lag between a register write and the picture\n", lat, pc.used > 1 && pc.t_last > pc.t_first ? (pc.t_last - pc.t_first) / 1000.0 : 0.0);
+            settle = lat < 12 ? lat + 1 : 12;
+        } else {
+            say("\n  NO CHANGE in %u frames: the free-run screen never reached the encoder (the encoder may not be taking the decoder's live pixels)\n", lat);
+            settle = 8;
+        }
+        go7007_i2c_write(g, 0x21, 0x0c, base[5]);
+        pc.stop_mode = 2; /* drain: read until the camera picture is back so the first variant is not stale */
+        pic_run(g, 0, 60, 60);
+        pc.stop_mode = 0;
+        say("  settle for the variants: %u frames\n", settle);
+    }
     const char *custom = getenv("DIAG_PICTURE_ADV"); /* "04=45;0c=37,0d=1c": more variants without a rebuild, ';' separates them */
     char cbuf[512];
     snprintf(cbuf, sizeof cbuf, "%s", custom ? custom : "");
@@ -401,7 +439,7 @@ static void picture_probes(go7007_t *g)
     }
     const int nfixed = (int)(sizeof fixed / sizeof fixed[0]);
     int shown_hdr = 0;
-    for (int v = 0; v < nfixed + ncv; v++) {
+    for (int v = 0; v < (quick ? 1 : nfixed + ncv); v++) {
         char name[96];
         const char *regs;
         if (v < nfixed) {
@@ -422,7 +460,7 @@ static void picture_probes(go7007_t *g)
             continue;
         }
         nanosleep(&(struct timespec){0, 300 * 1000 * 1000}, NULL);
-        pic_run(g, 3, 5);
+        pic_run(g, settle, quick ? 6 : 5, 25);
         uint8_t s10 = 0xee, s12 = 0xee, s13 = 0xee;
         go7007_i2c_read(g, 0x21, 0x10, &s10);
         go7007_i2c_read(g, 0x21, 0x12, &s12);
@@ -451,7 +489,8 @@ static void picture_probes(go7007_t *g)
     for (size_t k = 0; k < sizeof keyregs; k++)
         if (base[k] != 0xee)
             go7007_i2c_write(g, 0x21, keyregs[k], base[k]);
-    dump_adv(g, "after the probes (registers restored)");
+    if (!quick)
+        dump_adv(g, "after the probes (registers restored)");
     say("st = ADV7180 status 0x10/0x12/0x13. Send go7007-pic-*.jpg and the report.\n");
     mjpeg_free(pc.mj);
     pc.mj = NULL;

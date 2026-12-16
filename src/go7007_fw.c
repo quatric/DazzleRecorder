@@ -1638,5 +1638,9 @@ int go7007_build_mjpeg_ntsc(const u8 *tmpl, size_t tmpl_len, u8 **fw, int *fwlen
 		.bitrate = 1500000,
 		.aspect_ratio = GO7007_RATIO_1_1,
 	};
+	/* GO7007_BITRATE=bits/s: in MJPEG the bitrate sets the quantiser, a low one gives a coarse, blocky picture */
+	const char *br = getenv("GO7007_BITRATE");
+	if (br && *br)
+		go.bitrate = (int)strtoul(br, NULL, 0);
 	return go7007_construct_fw_image(&go, tmpl, tmpl_len, fw, fwlen);
 }
