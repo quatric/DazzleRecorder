@@ -1765,8 +1765,17 @@ static int start_system_audio(dvc100_t *dev, dvc100_audio_cb cb, void *user, int
 int dvc100_audio_start(dvc100_t *dev, dvc100_audio_cb cb, void *user, int *rate)
 {
     int alt, psize, fr, r;
-    if (dev->g170)
+    if (dev->g170) {
+        /* the DVC170's own audio chip delivers only silence (every sample zero, whatever the I2S and GPIO setup), so the
+         * computer's Line In, if selected, is the way to get sound with it */
+        if (sa_line_in()) {
+            if (dev->sys_audio)
+                return 0;
+            dev->sys_audio = sa_input_start(0x2304, 0x021e, "DVC170", cb, user, rate);
+            return dev->sys_audio ? 0 : LIBUSB_ERROR_NOT_FOUND;
+        }
         return dvc170_audio_start(dev->g170, cb, user, rate);
+    }
     if (dev->audio.running || dev->sys_audio)
         return 0;
     /* Line In selected: never touch the box's own audio interface */
@@ -1801,13 +1810,13 @@ int dvc100_audio_start(dvc100_t *dev, dvc100_audio_cb cb, void *user, int *rate)
 
 void dvc100_audio_stop(dvc100_t *dev)
 {
-    if (dev->g170) {
-        dvc170_audio_stop(dev->g170);
-        return;
-    }
     if (dev->sys_audio) {
         sa_input_stop(dev->sys_audio);
         dev->sys_audio = NULL;
+    }
+    if (dev->g170) {
+        dvc170_audio_stop(dev->g170);
+        return;
     }
     stream_stop(dev, &dev->audio);
 }
