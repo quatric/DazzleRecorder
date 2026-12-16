@@ -1,4 +1,5 @@
 #include "go7007.h"
+#include <pthread.h>
 #include "go7007_saa7115.h"
 
 #include <libusb.h>
@@ -209,6 +210,107 @@ int go7007_i2c_write(go7007_t *g, uint8_t addr, uint8_t reg, uint8_t val)
     go7007_write_addr(g, I2C_LO, reg);
     go7007_write_addr(g, I2C_DATA, val);
     return go7007_write_addr(g, I2C_DEVUP, (uint16_t)(addr << 9));
+}
+
+struct aq {
+    pthread_mutex_t m;
+    uint8_t buf[65536];
+    size_t len;
+    int stop, active;
+};
+
+static void LIBUSB_CALL audio_done(struct libusb_transfer *t)
+{
+    struct aq *q = t->user_data;
+    pthread_mutex_lock(&q->m);
+    if ((t->status == LIBUSB_TRANSFER_COMPLETED || t->status == LIBUSB_TRANSFER_TIMED_OUT) && !q->stop) {
+        if (t->actual_length > 0 && q->len + (size_t)t->actual_length <= sizeof q->buf) {
+            memcpy(q->buf + q->len, t->buffer, (size_t)t->actual_length);
+            q->len += (size_t)t->actual_length;
+        }
+        if (libusb_submit_transfer(t) == 0) {
+            pthread_mutex_unlock(&q->m);
+            return;
+        }
+    }
+    q->active--;
+    pthread_mutex_unlock(&q->m);
+}
+
+int go7007_audio_run(go7007_t *g, volatile int *quit, go7007_audio_fn fn, void *ctx)
+{
+    enum { NT = 8, TLEN = 4096 };
+    struct aq *q = calloc(1, sizeof *q);
+    uint8_t *out = malloc(sizeof q->buf);
+    struct libusb_transfer *t[NT] = {0};
+    int r = 0;
+    if (!q || !out) {
+        free(q);
+        free(out);
+        return LIBUSB_ERROR_NO_MEM;
+    }
+    pthread_mutex_init(&q->m, NULL);
+    for (int i = 0; i < NT; i++) {
+        t[i] = libusb_alloc_transfer(0);
+        uint8_t *b = malloc(TLEN);
+        if (!t[i] || !b) {
+            free(b);
+            r = LIBUSB_ERROR_NO_MEM;
+            break;
+        }
+        libusb_fill_bulk_transfer(t[i], g->h, EP_AUDIO_IN, b, TLEN, audio_done, q, 0); /* timeout 0: never expires */
+        t[i]->flags = LIBUSB_TRANSFER_FREE_BUFFER;
+        pthread_mutex_lock(&q->m);
+        q->active++;
+        pthread_mutex_unlock(&q->m);
+        if ((r = libusb_submit_transfer(t[i])) < 0) {
+            pthread_mutex_lock(&q->m);
+            q->active--;
+            pthread_mutex_unlock(&q->m);
+            break;
+        }
+    }
+    while (!r && !*quit) {
+        struct timeval tv = {0, 50000};
+        libusb_handle_events_timeout(g->ctx, &tv);
+        pthread_mutex_lock(&q->m);
+        size_t n = q->len;
+        memcpy(out, q->buf, n);
+        q->len = 0;
+        int act = q->active;
+        pthread_mutex_unlock(&q->m);
+        if (n)
+            fn(out, n, ctx);
+        if (!act)
+            break; /* every transfer failed (unplugged) */
+    }
+    pthread_mutex_lock(&q->m);
+    q->stop = 1;
+    pthread_mutex_unlock(&q->m);
+    for (int i = 0; i < NT; i++)
+        if (t[i])
+            libusb_cancel_transfer(t[i]); /* an already finished one just returns an error */
+    for (int w = 0; w < 40; w++) {
+        pthread_mutex_lock(&q->m);
+        int act = q->active;
+        pthread_mutex_unlock(&q->m);
+        if (!act)
+            break;
+        struct timeval tv = {0, 50000};
+        libusb_handle_events_timeout(g->ctx, &tv);
+    }
+    pthread_mutex_lock(&q->m);
+    int left = q->active;
+    pthread_mutex_unlock(&q->m);
+    if (!left) { /* only free what has certainly completed */
+        for (int i = 0; i < NT; i++)
+            if (t[i])
+                libusb_free_transfer(t[i]);
+        pthread_mutex_destroy(&q->m);
+        free(q);
+    }
+    free(out);
+    return r < 0 ? r : 0;
 }
 
 void go7007_usb(go7007_t *g, void **ctx, void **handle)

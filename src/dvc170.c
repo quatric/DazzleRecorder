@@ -181,7 +181,7 @@ static void *video_thread(void *arg)
         return NULL;
     while (!d->vquit) {
         int got = 0;
-        int r = go7007_read_video(d->g, buf, BUF, &got, 200);
+        int r = go7007_read_video(d->g, buf, BUF, &got, 500);
         if (got > 0)
             go7007_feed(d->g, buf, (size_t)got, on_jpeg, d);
         else if (r && r != LIBUSB_ERROR_TIMEOUT)
@@ -236,34 +236,33 @@ void dvc170_stop(dvc170_t *d)
 
 /* ---- audio: 16-bit stereo PCM on endpoint 0x88 (48 kHz, set by the board description) ---- */
 
+struct aud {
+    dvc170_t *d;
+    int16_t *s;
+    int swap;
+};
+
+static void on_audio(const uint8_t *buf, size_t n, void *ctx)
+{
+    struct aud *a = ctx;
+    int got = (int)(n & ~(size_t)3);
+    if (got < 4)
+        return;
+    for (int i = 0; i < got / 2; i++) {
+        uint8_t lo = buf[2 * i], hi = buf[2 * i + 1];
+        a->s[i] = (int16_t)(a->swap ? (lo << 8 | hi) : (hi << 8 | lo)); /* little-endian unless swapped */
+    }
+    a->d->audio_cb(a->s, got / 4, a->d->audio_user);
+}
+
 static void *audio_thread(void *arg)
 {
-    dvc170_t *d = arg;
-    enum { BUF = 8192 };
-    uint8_t *buf = malloc(BUF);
-    int16_t *s = malloc(BUF);
-    int swap = getenv("DVC170_AUDIO_SWAP") != NULL;
-    if (!buf || !s) {
-        free(buf);
-        free(s);
+    /* queued transfers that never time out: polling 0x88 with a timeout stalls the video endpoint for ~2 s per expiry */
+    struct aud a = {.d = arg, .s = malloc(65536), .swap = getenv("DVC170_AUDIO_SWAP") != NULL};
+    if (!a.s)
         return NULL;
-    }
-    while (!d->aquit) {
-        int got = 0;
-        int r = go7007_read_audio(d->g, buf, BUF, &got, 100);
-        if (got >= 4) {
-            got &= ~3;
-            for (int i = 0; i < got / 2; i++) {
-                uint8_t lo = buf[2 * i], hi = buf[2 * i + 1];
-                s[i] = (int16_t)(swap ? (lo << 8 | hi) : (hi << 8 | lo)); /* little-endian unless swapped */
-            }
-            d->audio_cb(s, got / 4, d->audio_user);
-        } else if (r && r != LIBUSB_ERROR_TIMEOUT) {
-            break;
-        }
-    }
-    free(buf);
-    free(s);
+    go7007_audio_run(a.d->g, &a.d->aquit, on_audio, &a);
+    free(a.s);
     return NULL;
 }
 

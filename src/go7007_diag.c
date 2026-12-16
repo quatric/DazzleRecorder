@@ -355,7 +355,7 @@ static void dump_adv(go7007_t *g, const char *label)
 /* read the streams until `want` frames after `settle` ones were measured, or 25 s pass (this board has delivered about 1 frame a second) */
 static void pic_run(go7007_t *g, unsigned settle, unsigned want, int maxs)
 {
-    static uint8_t buf[16384], abuf[4096];
+    static uint8_t buf[16384];
 #ifndef _WIN32
     alarm(90); /* the watchdog counts from the last progress, and every read here is progress */
 #endif
@@ -367,11 +367,10 @@ static void pic_run(go7007_t *g, unsigned settle, unsigned want, int maxs)
     pc.sumlen = pc.lastlen = 0;
     pc.w = pc.h = 0;
     for (time_t end = time(NULL) + maxs; time(NULL) < end && pc.used < pc.want;) {
-        int ag = 0, got = 0;
+        int got = 0;
 #ifndef _WIN32
         alarm(90);
 #endif
-        go7007_read_audio(g, abuf, sizeof abuf, &ag, 20);
         go7007_read_video(g, buf, sizeof buf, &got, 500);
         if (got > 0)
             go7007_feed(g, buf, (size_t)got, on_pic, NULL);
@@ -1079,16 +1078,13 @@ int main(int argc, char **argv)
             fs.mj = mjpeg_new();
             FILE *dump = fopen("go7007-stream.bin", "wb");
             size_t dumped = 0;
-            static uint8_t buf[16384], abuf[4096], first[256];
+            static uint8_t buf[16384], first[256];
             size_t nfirst = 0;
-            unsigned long raw = 0, audio = 0, reads = 0, timeouts = 0;
+            unsigned long raw = 0, reads = 0, timeouts = 0;
             time_t end = time(NULL) + secs;
             fs.t0 = now_ms();
             int lastr = 0;
             while (time(NULL) < end) {
-                int ag = 0;
-                go7007_read_audio(g, abuf, sizeof abuf, &ag, 50);
-                audio += (unsigned long)ag;
                 int got = 0;
                 lastr = go7007_read_video(g, buf, sizeof buf, &got, 1000);
                 reads++;
@@ -1111,8 +1107,8 @@ int main(int argc, char **argv)
                     break;
                 }
             }
-            say("video endpoint 0x86: %lu bytes in %lu reads (%lu timeouts); audio endpoint 0x88: %lu bytes\n", raw, reads,
-                timeouts, audio);
+            say("video endpoint 0x86: %lu bytes in %lu reads (%lu timeouts); audio endpoint 0x88 not polled (a timed-out poll stalls the video)\n", raw, reads,
+                timeouts);
             if (nfirst) {
                 say("first %zu video bytes (a JPEG frame starts ff d8):\n", nfirst);
                 hexdump(first, nfirst);
