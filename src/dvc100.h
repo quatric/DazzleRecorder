@@ -38,21 +38,21 @@ typedef enum {
 } dvc100_norm_t;
 
 typedef struct {
-    const uint8_t *data;   /* interleaved YUYV (Y0 Cb Y1 Cr), stride = width*2 */
+    const uint8_t *data; /* interleaved YUYV (Y0 Cb Y1 Cr), stride = width*2 */
     int width;
     int height;
     uint64_t sequence;
-    int top_field_first;   /* 1 if the first field received was the top field */
+    int top_field_first; /* 1 if the first field received was the top field */
 } dvc100_frame_t;
 
 typedef void (*dvc100_frame_cb)(const dvc100_frame_t *frame, void *user);
 
 typedef struct {
-    uint8_t chip_id;       /* em28xx reg 0x0a */
-    uint8_t chip_cfg;      /* em28xx reg 0x00 */
-    uint8_t decoder_addr;  /* 8-bit I2C address of the SAA711x */
-    uint8_t decoder_ver;   /* SAA711x reg 0x00 */
-    uint8_t decoder_status;/* SAA711x reg 0x1f */
+    uint8_t chip_id;        /* em28xx reg 0x0a */
+    uint8_t chip_cfg;       /* em28xx reg 0x00 */
+    uint8_t decoder_addr;   /* 8-bit I2C address of the SAA711x */
+    uint8_t decoder_ver;    /* SAA711x reg 0x00 */
+    uint8_t decoder_status; /* SAA711x reg 0x1f */
     int integrated_decoder; /* em2828x: decoder inside the bridge */
     int has_ac97;
     int vendor_audio;
@@ -105,11 +105,11 @@ void dvc100_set_verbose(int level);
  * Feed it the payload of each isochronous packet in order.
  */
 typedef struct {
-    int width, height;          /* full frame size */
-    uint8_t *frame;             /* width*height*2 */
-    size_t field_off;           /* bytes written into the current field */
-    int cur_top;                /* current field is the top field */
-    int have_field;             /* inside a field */
+    int width, height; /* full frame size */
+    uint8_t *frame;    /* width*height*2 */
+    size_t field_off;  /* bytes written into the current field */
+    int cur_top;       /* current field is the top field */
+    int have_field;    /* inside a field */
     int got_top, got_bottom;
     int first_top;
     uint64_t sequence;
@@ -118,8 +118,7 @@ typedef struct {
     void *user;
 } dvc100_assembler_t;
 
-int dvc100_asm_init(dvc100_assembler_t *a, int width, int height,
-                    dvc100_frame_cb cb, void *user);
+int dvc100_asm_init(dvc100_assembler_t *a, int width, int height, dvc100_frame_cb cb, void *user);
 void dvc100_asm_free(dvc100_assembler_t *a);
 void dvc100_asm_packet(dvc100_assembler_t *a, const uint8_t *p, size_t len);
 

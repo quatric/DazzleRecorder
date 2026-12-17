@@ -19,8 +19,7 @@ typedef void (*sa_input_cb)(const int16_t *samples, int frames, void *user);
  * name, or one named "Dazzle"/"Roxio"; DVC100_AUDIO_DEVICE overrides with a
  * name substring) and streams interleaved 16-bit stereo to cb from its own
  * thread. Returns NULL if there is no such device. */
-sa_input_t *sa_input_start(uint16_t vid, uint16_t pid, const char *product, sa_input_cb cb, void *user,
-                           int *rate);
+sa_input_t *sa_input_start(uint16_t vid, uint16_t pid, const char *product, sa_input_cb cb, void *user, int *rate);
 void sa_input_stop(sa_input_t *in);
 const char *sa_backend_name(void);
 

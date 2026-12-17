@@ -28,11 +28,10 @@ int main(int argc, char **argv)
      * byte passes through unchanged, and a frame is delivered when the next FF D8 starts */
     extern struct go7007 *go7007_test_new(void);
     go7007_t *g = go7007_test_new();
-    uint8_t in[] = {0x11, 0x22,
-                    0xff, 0xd8, 0xaa, 0xff, 0x00, 0xbb, 0x00, 0xff, 0xcc, /* frame 1 body with FF 00 and 00 FF */
-                    0x00, 0x00, 0x01, 0xf5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, /* timestamp chunk */
-                    0xdd,
-                    0xff, 0xd8, 0xee}; /* second frame starts: frame 1 is complete */
+    uint8_t in[] = {
+        0x11, 0x22, 0xff, 0xd8, 0xaa, 0xff, 0x00, 0xbb, 0x00, 0xff, 0xcc, /* frame 1 body with FF 00 and 00 FF */
+        0x00, 0x00, 0x01, 0xf5, 1,    2,    3,    4,    5,    6,    7,    8, 9, 10, 11, 12, /* timestamp chunk */
+        0xdd, 0xff, 0xd8, 0xee}; /* second frame starts: frame 1 is complete */
     go7007_feed(g, in, sizeof in, on_frame, NULL);
     const uint8_t want[] = {0xff, 0xd8, 0xaa, 0xff, 0x00, 0xbb, 0x00, 0xff, 0xcc, 0xdd};
     assert(nframes == 1);

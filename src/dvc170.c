@@ -13,8 +13,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define FRAME_W 720
-#define FRAME_H 480
+#define FRAME_W      720
+#define FRAME_H      480
 #define NUM_PICTURES 4
 
 struct dvc170 {
@@ -45,8 +45,7 @@ struct dvc170 {
 int dvc170_open(dvc170_t **out)
 {
     dvc170_t *d = calloc(1, sizeof *d);
-    if (!d)
-        return DVC100_ERR_NO_MEMORY;
+    if (!d) return DVC100_ERR_NO_MEMORY;
     int r = go7007_open(&d->g, 0, 0);
     if (r) {
         free(d);
@@ -61,8 +60,7 @@ int dvc170_open(dvc170_t **out)
 
 void dvc170_close(dvc170_t *d)
 {
-    if (!d)
-        return;
+    if (!d) return;
     dvc170_audio_stop(d);
     dvc170_stop(d);
     go7007_close(d->g);
@@ -75,8 +73,7 @@ void dvc170_close(dvc170_t *d)
 static void apply_picture(dvc170_t *d)
 {
     for (int i = 0; i < NUM_PICTURES; i++)
-        if (d->pic[i] >= 0)
-            go7007_set_picture(d->g, i, d->pic[i]);
+        if (d->pic[i] >= 0) go7007_set_picture(d->g, i, d->pic[i]);
 }
 
 /* boot (unless the encoder is already idle after a boot), then the decoder, input and picture controls */
@@ -84,12 +81,10 @@ static int prepare(dvc170_t *d)
 {
     int r;
     if (!d->fresh) {
-        if ((r = go7007_boot(d->g, go7007_boot_image, go7007_boot_image_len)))
-            return r;
+        if ((r = go7007_boot(d->g, go7007_boot_image, go7007_boot_image_len))) return r;
         d->fresh = 1;
     }
-    if ((r = go7007_init_decoder(d->g)))
-        return r;
+    if ((r = go7007_init_decoder(d->g))) return r;
     go7007_set_input(d->g, d->svideo);
     apply_picture(d);
     d->decoder_ready = 1;
@@ -123,8 +118,7 @@ void dvc170_info(dvc170_t *d, dvc100_info_t *info)
 int dvc170_set_input(dvc170_t *d, dvc100_input_t input)
 {
     d->svideo = input == DVC100_INPUT_SVIDEO;
-    if (!d->decoder_ready)
-        return 0;
+    if (!d->decoder_ready) return 0;
     pthread_mutex_lock(&d->lock);
     int r = go7007_set_input(d->g, d->svideo);
     pthread_mutex_unlock(&d->lock);
@@ -133,11 +127,9 @@ int dvc170_set_input(dvc170_t *d, dvc100_input_t input)
 
 int dvc170_set_picture(dvc170_t *d, int which, int v)
 {
-    if (which < 0 || which >= NUM_PICTURES)
-        return 0;
+    if (which < 0 || which >= NUM_PICTURES) return 0;
     d->pic[which] = v;
-    if (!d->decoder_ready)
-        return 0;
+    if (!d->decoder_ready) return 0;
     pthread_mutex_lock(&d->lock);
     int r = go7007_set_picture(d->g, which, v);
     pthread_mutex_unlock(&d->lock);
@@ -177,8 +169,7 @@ static void *video_thread(void *arg)
     dvc170_t *d = arg;
     enum { BUF = 65536 };
     uint8_t *buf = malloc(BUF);
-    if (!buf)
-        return NULL;
+    if (!buf) return NULL;
     while (!d->vquit) {
         int got = 0;
         int r = go7007_read_video(d->g, buf, BUF, &got, 500);
@@ -194,26 +185,20 @@ static void *video_thread(void *arg)
 int dvc170_start(dvc170_t *d, dvc100_frame_cb cb, void *user)
 {
     int r;
-    if (d->vstarted)
-        return 0;
-    if (!d->mj && !(d->mj = mjpeg_new()))
-        return DVC100_ERR_NO_MEMORY;
-    if (!d->frame && !(d->frame = malloc((size_t)FRAME_W * FRAME_H * 2)))
-        return DVC100_ERR_NO_MEMORY;
+    if (d->vstarted) return 0;
+    if (!d->mj && !(d->mj = mjpeg_new())) return DVC100_ERR_NO_MEMORY;
+    if (!d->frame && !(d->frame = malloc((size_t)FRAME_W * FRAME_H * 2))) return DVC100_ERR_NO_MEMORY;
     d->frame_cb = cb;
     d->frame_user = user;
     d->seq = 0;
     pthread_mutex_lock(&d->lock);
     r = d->fresh && d->decoder_ready ? 0 : prepare(d);
-    if (!r)
-        r = go7007_start(d->g, go7007_encode_template, go7007_encode_template_len);
+    if (!r) r = go7007_start(d->g, go7007_encode_template, go7007_encode_template_len);
     d->fresh = 0; /* the encoder runs until the next boot, even if the start failed half way */
     pthread_mutex_unlock(&d->lock);
-    if (r)
-        return r;
+    if (r) return r;
     d->vquit = 0;
-    if (pthread_create(&d->vthread, NULL, video_thread, d))
-        return DVC100_ERR_NO_MEMORY;
+    if (pthread_create(&d->vthread, NULL, video_thread, d)) return DVC100_ERR_NO_MEMORY;
     d->vstarted = 1;
     return 0;
 }
@@ -228,8 +213,7 @@ void dvc170_stop(dvc170_t *d)
     if (!d->fresh && d->g) {
         /* booting again is the only way to stop the encoder; the decoder keeps its setup */
         pthread_mutex_lock(&d->lock);
-        if (go7007_boot(d->g, go7007_boot_image, go7007_boot_image_len) == 0)
-            d->fresh = 1;
+        if (go7007_boot(d->g, go7007_boot_image, go7007_boot_image_len) == 0) d->fresh = 1;
         pthread_mutex_unlock(&d->lock);
     }
 }
@@ -246,8 +230,7 @@ static void on_audio(const uint8_t *buf, size_t n, void *ctx)
 {
     struct aud *a = ctx;
     int got = (int)(n & ~(size_t)3);
-    if (got < 4)
-        return;
+    if (got < 4) return;
     for (int i = 0; i < got / 2; i++) {
         uint8_t lo = buf[2 * i], hi = buf[2 * i + 1];
         a->s[i] = (int16_t)(a->swap ? (lo << 8 | hi) : (hi << 8 | lo)); /* little-endian unless swapped */
@@ -257,10 +240,10 @@ static void on_audio(const uint8_t *buf, size_t n, void *ctx)
 
 static void *audio_thread(void *arg)
 {
-    /* queued transfers that never time out: polling 0x88 with a timeout stalls the video endpoint for ~2 s per expiry */
+    /* queued transfers that never time out: polling 0x88 with a timeout stalls the video endpoint for ~2 s per expiry
+     */
     struct aud a = {.d = arg, .s = malloc(65536), .swap = getenv("DVC170_AUDIO_SWAP") != NULL};
-    if (!a.s)
-        return NULL;
+    if (!a.s) return NULL;
     go7007_audio_run(a.d->g, &a.d->aquit, on_audio, &a);
     free(a.s);
     return NULL;
@@ -268,23 +251,19 @@ static void *audio_thread(void *arg)
 
 int dvc170_audio_start(dvc170_t *d, dvc100_audio_cb cb, void *user, int *rate)
 {
-    if (d->astarted)
-        return 0;
+    if (d->astarted) return 0;
     d->audio_cb = cb;
     d->audio_user = user;
     d->aquit = 0;
-    if (pthread_create(&d->athread, NULL, audio_thread, d))
-        return DVC100_ERR_NO_MEMORY;
+    if (pthread_create(&d->athread, NULL, audio_thread, d)) return DVC100_ERR_NO_MEMORY;
     d->astarted = 1;
-    if (rate)
-        *rate = 48000;
+    if (rate) *rate = 48000;
     return 0;
 }
 
 void dvc170_audio_stop(dvc170_t *d)
 {
-    if (!d->astarted)
-        return;
+    if (!d->astarted) return;
     d->aquit = 1;
     pthread_join(d->athread, NULL);
     d->astarted = 0;
@@ -292,15 +271,61 @@ void dvc170_audio_stop(dvc170_t *d)
 
 #else /* DVC170_SUPPORTED */
 
-int dvc170_open(dvc170_t **out) { (void)out; return DVC100_ERR_NO_DEVICE; }
-void dvc170_close(dvc170_t *d) { (void)d; }
-int dvc170_init(dvc170_t *d, dvc100_input_t i) { (void)d; (void)i; return DVC100_ERR_NO_DEVICE; }
-void dvc170_info(dvc170_t *d, dvc100_info_t *info) { (void)d; memset(info, 0, sizeof *info); }
-int dvc170_set_input(dvc170_t *d, dvc100_input_t i) { (void)d; (void)i; return 0; }
-int dvc170_set_picture(dvc170_t *d, int w, int v) { (void)d; (void)w; (void)v; return 0; }
-int dvc170_start(dvc170_t *d, dvc100_frame_cb cb, void *u) { (void)d; (void)cb; (void)u; return DVC100_ERR_NO_DEVICE; }
-void dvc170_stop(dvc170_t *d) { (void)d; }
-int dvc170_audio_start(dvc170_t *d, dvc100_audio_cb cb, void *u, int *r) { (void)d; (void)cb; (void)u; (void)r; return DVC100_ERR_NO_DEVICE; }
-void dvc170_audio_stop(dvc170_t *d) { (void)d; }
+int dvc170_open(dvc170_t **out)
+{
+    (void)out;
+    return DVC100_ERR_NO_DEVICE;
+}
+void dvc170_close(dvc170_t *d)
+{
+    (void)d;
+}
+int dvc170_init(dvc170_t *d, dvc100_input_t i)
+{
+    (void)d;
+    (void)i;
+    return DVC100_ERR_NO_DEVICE;
+}
+void dvc170_info(dvc170_t *d, dvc100_info_t *info)
+{
+    (void)d;
+    memset(info, 0, sizeof *info);
+}
+int dvc170_set_input(dvc170_t *d, dvc100_input_t i)
+{
+    (void)d;
+    (void)i;
+    return 0;
+}
+int dvc170_set_picture(dvc170_t *d, int w, int v)
+{
+    (void)d;
+    (void)w;
+    (void)v;
+    return 0;
+}
+int dvc170_start(dvc170_t *d, dvc100_frame_cb cb, void *u)
+{
+    (void)d;
+    (void)cb;
+    (void)u;
+    return DVC100_ERR_NO_DEVICE;
+}
+void dvc170_stop(dvc170_t *d)
+{
+    (void)d;
+}
+int dvc170_audio_start(dvc170_t *d, dvc100_audio_cb cb, void *u, int *r)
+{
+    (void)d;
+    (void)cb;
+    (void)u;
+    (void)r;
+    return DVC100_ERR_NO_DEVICE;
+}
+void dvc170_audio_stop(dvc170_t *d)
+{
+    (void)d;
+}
 
 #endif

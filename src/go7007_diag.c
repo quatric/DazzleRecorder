@@ -61,8 +61,7 @@ static void result(const char *name, const char *res, const char *why)
         stage_name[nstage] = name;
         stage_res[nstage++] = res;
     }
-    if (!strcmp(res, "FAIL"))
-        nfail++;
+    if (!strcmp(res, "FAIL")) nfail++;
 }
 
 /* the decoding half of the app path: every JPEG the stream parser delivers goes through the real decoder */
@@ -80,13 +79,11 @@ static void on_frame(void *ctx, const uint8_t *jpeg, size_t len)
 {
     (void)ctx;
     fs.frames++;
-    if (fs.frames <= 40)
-        say("  frame %u: %zu bytes, +%ld ms\n", fs.frames, len, now_ms() - fs.t0);
-    if (!fs.minlen || len < fs.minlen)
-        fs.minlen = len;
-    if (len > fs.maxlen)
-        fs.maxlen = len;
-    /* the encoder's first frame is a startup glitch (ghost image, dark bands), so keep the third, or the last if fewer arrive */
+    if (fs.frames <= 40) say("  frame %u: %zu bytes, +%ld ms\n", fs.frames, len, now_ms() - fs.t0);
+    if (!fs.minlen || len < fs.minlen) fs.minlen = len;
+    if (len > fs.maxlen) fs.maxlen = len;
+    /* the encoder's first frame is a startup glitch (ghost image, dark bands), so keep the third, or the last if fewer
+     * arrive */
     if (fs.frames <= 3) {
         fs.saved = 1;
         FILE *f = fopen("go7007-frame.jpg", "wb");
@@ -137,18 +134,16 @@ static int stage_usb(void)
         libusb_get_version()->micro, n);
     for (ssize_t i = 0; i < n; i++) {
         struct libusb_device_descriptor dd;
-        if (libusb_get_device_descriptor(list[i], &dd) < 0 || dd.idVendor != 0x2304)
-            continue; /* 2304 = Pinnacle */
-        say("  Pinnacle device %04x:%04x  bus %d addr %d  speed %d  bcdUSB %x  bcdDevice %x\n", dd.idVendor, dd.idProduct,
-            libusb_get_bus_number(list[i]), libusb_get_device_address(list[i]), libusb_get_device_speed(list[i]),
-            dd.bcdUSB, dd.bcdDevice);
+        if (libusb_get_device_descriptor(list[i], &dd) < 0 || dd.idVendor != 0x2304) continue; /* 2304 = Pinnacle */
+        say("  Pinnacle device %04x:%04x  bus %d addr %d  speed %d  bcdUSB %x  bcdDevice %x\n", dd.idVendor,
+            dd.idProduct, libusb_get_bus_number(list[i]), libusb_get_device_address(list[i]),
+            libusb_get_device_speed(list[i]), dd.bcdUSB, dd.bcdDevice);
         if (dd.idProduct == 0x021e || dd.idProduct == 0x021d || dd.idProduct == 0x021b)
             found++;
         else
             other++;
         struct libusb_config_descriptor *cd;
-        if (libusb_get_active_config_descriptor(list[i], &cd) < 0)
-            continue;
+        if (libusb_get_active_config_descriptor(list[i], &cd) < 0) continue;
         for (int k = 0; k < cd->bNumInterfaces; k++)
             for (int a = 0; a < cd->interface[k].num_altsetting; a++) {
                 const struct libusb_interface_descriptor *id = &cd->interface[k].altsetting[a];
@@ -169,19 +164,26 @@ static int stage_usb(void)
     else if (other)
         result("usb enumeration", "FAIL", "a Pinnacle device is present but not 021e/021d/021b: send these lines");
     else
-        result("usb enumeration", "FAIL", "no Pinnacle device. Cable, port, a USB hub, or the driver of another OS claims it");
+        result("usb enumeration", "FAIL",
+               "no Pinnacle device. Cable, port, a USB hub, or the driver of another OS claims it");
     return found;
 }
 
 static const char *describe(int r)
 {
     switch (r) {
-    case LIBUSB_ERROR_ACCESS: return "permission denied (Linux: udev rule or run as root; Windows: install the WinUSB/libusbK driver with Zadig)";
-    case LIBUSB_ERROR_BUSY: return "another driver or program owns the device";
-    case LIBUSB_ERROR_NO_DEVICE: return "device not found or it vanished (hung: replug)";
-    case LIBUSB_ERROR_TIMEOUT: return "timed out (device hung: replug)";
-    case LIBUSB_ERROR_NOT_SUPPORTED: return "operation not supported (wrong driver bound)";
-    default: return "";
+    case LIBUSB_ERROR_ACCESS:
+        return "permission denied (Linux: udev rule or run as root; Windows: install the WinUSB/libusbK driver with Zadig)";
+    case LIBUSB_ERROR_BUSY:
+        return "another driver or program owns the device";
+    case LIBUSB_ERROR_NO_DEVICE:
+        return "device not found or it vanished (hung: replug)";
+    case LIBUSB_ERROR_TIMEOUT:
+        return "timed out (device hung: replug)";
+    case LIBUSB_ERROR_NOT_SUPPORTED:
+        return "operation not supported (wrong driver bound)";
+    default:
+        return "";
     }
 }
 
@@ -189,19 +191,22 @@ static const char *describe(int r)
 /* a stalled USB transfer must not leave a half-written report: say where it stopped and exit */
 static void on_alarm(int sig)
 {
-    static const char m[] = "\n[HANG] no progress for 90 s (USB stall or the device stopped answering). Unplug and replug it.\n";
+    static const char m[] =
+        "\n[HANG] no progress for 90 s (USB stall or the device stopped answering). Unplug and replug it.\n";
     (void)sig;
-    if (write(1, m, sizeof m - 1) < 0) {}
-    if (rep && write(fileno(rep), m, sizeof m - 1) < 0) {}
+    if (write(1, m, sizeof m - 1) < 0) {
+    }
+    if (rep && write(fileno(rep), m, sizeof m - 1) < 0) {
+    }
     _exit(3);
 }
 #endif
 
-/* ---- picture probes (DIAG_PICTURE=1): with the encoder streaming, change ADV7180 registers one variant at a time, let the
- * picture settle, and measure the decoded frames: colour present (Cb/Cr away from 128), grain (spatial = pixel-to-pixel
- * luma change, temporal = frame-to-frame change, meaningful only with a still scene) and the JPEG's own structure.
- * Each variant's last frame is saved as go7007-pic-NN.jpg. A blue free-run screen tells whether the encoder + JPEG
- * path keeps colour at all, independent of the camera. */
+/* ---- picture probes (DIAG_PICTURE=1): with the encoder streaming, change ADV7180 registers one variant at a time, let
+ * the picture settle, and measure the decoded frames: colour present (Cb/Cr away from 128), grain (spatial =
+ * pixel-to-pixel luma change, temporal = frame-to-frame change, meaningful only with a still scene) and the JPEG's own
+ * structure. Each variant's last frame is saved as go7007-pic-NN.jpg. A blue free-run screen tells whether the encoder
+ * + JPEG path keeps colour at all, independent of the camera. */
 static struct {
     mjpeg_t *mj;
     unsigned seen, settle, want, used, bad;
@@ -211,15 +216,15 @@ static struct {
     size_t prevsz, lastlen, lastcap, sumlen;
     int w, h;
     long t_first, t_last;
-    double cbseq[64], cb0; /* mean Cb of each measured frame; stop_mode 1: stop when Cb moves >10 from cb0, 2: when back within 4 */
+    double cbseq[64],
+        cb0; /* mean Cb of each measured frame; stop_mode 1: stop when Cb moves >10 from cb0, 2: when back within 4 */
     int stop_mode;
 } pc;
 
 static void on_pic(void *ctx, const uint8_t *jpeg, size_t len)
 {
     (void)ctx;
-    if (++pc.seen <= pc.settle || pc.used >= pc.want)
-        return;
+    if (++pc.seen <= pc.settle || pc.used >= pc.want) return;
     int w, h;
     const uint8_t *yuyv;
     if (mjpeg_decode_yuyv(pc.mj, jpeg, len, &w, &h, &yuyv)) {
@@ -232,8 +237,7 @@ static void on_pic(void *ctx, const uint8_t *jpeg, size_t len)
         free(pc.prev);
         pc.prev = calloc(npix, 1);
         pc.prevsz = pc.prev ? npix : 0;
-        if (!pc.prev)
-            return;
+        if (!pc.prev) return;
     }
     const int havep = pc.w == w && pc.h == h && pc.used > 0;
     double y = 0, cb = 0, cr = 0, dev = 0, sp = 0, tm = 0;
@@ -261,10 +265,8 @@ static void on_pic(void *ctx, const uint8_t *jpeg, size_t len)
     pc.h = h;
     {
         const double cbm = cb / (double)npix, dd = cbm > pc.cb0 ? cbm - pc.cb0 : pc.cb0 - cbm;
-        if (pc.used < 64)
-            pc.cbseq[pc.used] = cbm;
-        if ((pc.stop_mode == 1 && dd > 10) || (pc.stop_mode == 2 && dd < 4))
-            pc.want = pc.used + 1;
+        if (pc.used < 64) pc.cbseq[pc.used] = cbm;
+        if ((pc.stop_mode == 1 && dd > 10) || (pc.stop_mode == 2 && dd < 4)) pc.want = pc.used + 1;
     }
     pc.sy += y / (double)npix;
     pc.scb += cb / (double)npix;
@@ -285,8 +287,7 @@ static void on_pic(void *ctx, const uint8_t *jpeg, size_t len)
         pc.lastlen = len;
     }
     pc.t_last = now_ms();
-    if (!pc.used)
-        pc.t_first = pc.t_last;
+    if (!pc.used) pc.t_first = pc.t_last;
     pc.sumlen += len;
     pc.used++;
 }
@@ -300,8 +301,7 @@ static void jpeg_facts(const uint8_t *p, size_t n)
     while (i + 4 <= n && p[i] == 0xff) {
         const int m = p[i + 1];
         const size_t L = ((size_t)p[i + 2] << 8) | p[i + 3];
-        if (m == 0xda)
-            break;
+        if (m == 0xda) break;
         if (m == 0xdb && i + 4 + 65 <= n) {
             ndqt++;
             say(" DQT%d[zigzag 0..7]=", p[i + 4] & 15);
@@ -311,7 +311,8 @@ static void jpeg_facts(const uint8_t *p, size_t n)
             const int nc = p[i + 9];
             say(" SOF%d %dx%d, %d component(s):", m & 15, (p[i + 7] << 8) | p[i + 8], (p[i + 5] << 8) | p[i + 6], nc);
             for (int c = 0; c < nc && i + 10 + (size_t)c * 3 + 3 <= n; c++)
-                say(" id%d %dx%d/q%d", p[i + 10 + c * 3], p[i + 11 + c * 3] >> 4, p[i + 11 + c * 3] & 15, p[i + 12 + c * 3]);
+                say(" id%d %dx%d/q%d", p[i + 10 + c * 3], p[i + 11 + c * 3] >> 4, p[i + 11 + c * 3] & 15,
+                    p[i + 12 + c * 3]);
         }
         i += 2 + L;
     }
@@ -326,7 +327,8 @@ static int apply_spec(go7007_t *g, const char *e)
         uint8_t cur = 0;
         if (sscanf(e, "%x=%x%n", &reg, &val, &n) == 2) {
             go7007_i2c_write(g, 0x21, (uint8_t)reg, (uint8_t)val);
-        } else if (sscanf(e, "%x.hi=%x%n", &reg, &val, &n) == 2) { /* replace the high nibble only (video standard select in 0x00) */
+        } else if (sscanf(e, "%x.hi=%x%n", &reg, &val, &n) ==
+                   2) { /* replace the high nibble only (video standard select in 0x00) */
             go7007_i2c_read(g, 0x21, (uint8_t)reg, &cur);
             go7007_i2c_write(g, 0x21, (uint8_t)reg, (uint8_t)((cur & 15) | (val << 4)));
         } else {
@@ -352,7 +354,8 @@ static void dump_adv(go7007_t *g, const char *label)
     }
 }
 
-/* read the streams until `want` frames after `settle` ones were measured, or 25 s pass (this board has delivered about 1 frame a second) */
+/* read the streams until `want` frames after `settle` ones were measured, or 25 s pass (this board has delivered about
+ * 1 frame a second) */
 static void pic_run(go7007_t *g, unsigned settle, unsigned want, int maxs)
 {
     static uint8_t buf[16384];
@@ -372,14 +375,15 @@ static void pic_run(go7007_t *g, unsigned settle, unsigned want, int maxs)
         alarm(90);
 #endif
         go7007_read_video(g, buf, sizeof buf, &got, 500);
-        if (got > 0)
-            go7007_feed(g, buf, (size_t)got, on_pic, NULL);
+        if (got > 0) go7007_feed(g, buf, (size_t)got, on_pic, NULL);
     }
 }
 
 static void picture_probes(go7007_t *g)
 {
-    static const struct { const char *name, *regs; } fixed[] = {
+    static const struct {
+        const char *name, *regs;
+    } fixed[] = {
         {"baseline (the apps' setup)", ""},
         {"NTSC-M forced (0x00 hi=5)", "00.hi=5"},
         {"NTSC-J forced (0x00 hi=4)", "00.hi=4"},
@@ -400,11 +404,13 @@ static void picture_probes(go7007_t *g)
     say("Cb/Cr 128 = no colour. 'chroma' = mean distance of Cb and Cr from 128 (colour camera 3-15, grey picture < 1).\n");
     say("grain: 'sp' = pixel-to-pixel luma change, 't' = frame-to-frame luma change (still scene: all of it is noise).\n");
     pc.mj = mjpeg_new();
-    const int quick = getenv("DIAG_PICTURE_QUICK") != NULL; /* baseline only, no register dumps (used by the bitrate runs) */
+    const int quick =
+        getenv("DIAG_PICTURE_QUICK") != NULL; /* baseline only, no register dumps (used by the bitrate runs) */
     unsigned settle = 3;
     if (!quick) {
         dump_adv(g, "at the start of the probes");
-        /* how many frames the picture lags a register write: force the free-run colour screen and count frames until Cb moves */
+        /* how many frames the picture lags a register write: force the free-run colour screen and count frames until Cb
+         * moves */
         pic_run(g, 2, 2, 25);
         pc.cb0 = pc.used ? (pc.cbseq[0] + pc.cbseq[pc.used > 1 ? 1 : 0]) / 2 : 128;
         say("  latency test: mean Cb of the camera picture %.1f; now forcing the free-run screen (0c=37)\n", pc.cb0);
@@ -416,12 +422,15 @@ static void picture_probes(go7007_t *g)
         say("  mean Cb per frame after the write:");
         for (unsigned k = 0; k < pc.used && k < 64; k++)
             say(" %.0f", pc.cbseq[k]);
-        const double lastcb = pc.used ? pc.cbseq[pc.used - 1] : pc.cb0, moved = lastcb > pc.cb0 ? lastcb - pc.cb0 : pc.cb0 - lastcb;
+        const double lastcb = pc.used ? pc.cbseq[pc.used - 1] : pc.cb0,
+                     moved = lastcb > pc.cb0 ? lastcb - pc.cb0 : pc.cb0 - lastcb;
         if (moved > 10) {
-            say("\n  the picture changed on frame %u (%.1f s at the measured rate): that is the lag between a register write and the picture\n", lat, pc.used > 1 && pc.t_last > pc.t_first ? (pc.t_last - pc.t_first) / 1000.0 : 0.0);
+            say("\n  the picture changed on frame %u (%.1f s at the measured rate): that is the lag between a register write and the picture\n",
+                lat, pc.used > 1 && pc.t_last > pc.t_first ? (pc.t_last - pc.t_first) / 1000.0 : 0.0);
             settle = lat < 12 ? lat + 1 : 12;
         } else {
-            say("\n  NO CHANGE in %u frames: the free-run screen never reached the encoder (the encoder may not be taking the decoder's live pixels)\n", lat);
+            say("\n  NO CHANGE in %u frames: the free-run screen never reached the encoder (the encoder may not be taking the decoder's live pixels)\n",
+                lat);
             settle = 8;
         }
         go7007_i2c_write(g, 0x21, 0x0c, base[5]);
@@ -430,7 +439,8 @@ static void picture_probes(go7007_t *g)
         pc.stop_mode = 0;
         say("  settle for the variants: %u frames\n", settle);
     }
-    const char *custom = getenv("DIAG_PICTURE_ADV"); /* "04=45;0c=37,0d=1c": more variants without a rebuild, ';' separates them */
+    const char *custom =
+        getenv("DIAG_PICTURE_ADV"); /* "04=45;0c=37,0d=1c": more variants without a rebuild, ';' separates them */
     char cbuf[512];
     snprintf(cbuf, sizeof cbuf, "%s", custom ? custom : "");
     const char *cvar[16];
@@ -439,8 +449,7 @@ static void picture_probes(go7007_t *g)
         cvar[ncv++] = s;
         while (*s && *s != ';')
             s++;
-        if (*s)
-            *s++ = 0;
+        if (*s) *s++ = 0;
     }
     const int nfixed = (int)(sizeof fixed / sizeof fixed[0]);
     int shown_hdr = 0;
@@ -458,8 +467,7 @@ static void picture_probes(go7007_t *g)
         alarm(90);
 #endif
         for (size_t k = 0; k < sizeof keyregs; k++)
-            if (base[k] != 0xee)
-                go7007_i2c_write(g, 0x21, keyregs[k], base[k]);
+            if (base[k] != 0xee) go7007_i2c_write(g, 0x21, keyregs[k], base[k]);
         if (apply_spec(g, regs)) {
             say("  %-46s bad register list \"%s\" (use 04=45,0c.hi=3 style)\n", name, regs);
             continue;
@@ -471,7 +479,8 @@ static void picture_probes(go7007_t *g)
         go7007_i2c_read(g, 0x21, 0x12, &s12);
         go7007_i2c_read(g, 0x21, 0x13, &s13);
         if (!pc.used) {
-            say("  %-46s st %02x/%02x/%02x: NO FRAMES in 25 s (%u seen, %u undecodable)\n", name, s10, s12, s13, pc.seen, pc.bad);
+            say("  %-46s st %02x/%02x/%02x: NO FRAMES in 25 s (%u seen, %u undecodable)\n", name, s10, s12, s13,
+                pc.seen, pc.bad);
             continue;
         }
         const double n = pc.used;
@@ -481,21 +490,20 @@ static void picture_probes(go7007_t *g)
         if (f && pc.last) {
             fwrite(pc.last, 1, pc.lastlen, f);
         }
-        if (f)
-            fclose(f);
-        say("  %-46s st %02x/%02x/%02x Y %3.0f Cb %5.1f Cr %5.1f chroma %5.2f | grain sp %5.2f t %5.2f | %zu B/frame %.2f fps -> %s\n", name, s10,
-            s12, s13, pc.sy / n, pc.scb / n, pc.scr / n, pc.sdev / n, pc.ssp / n, pc.ntm ? pc.stm / pc.ntm : -1.0, (size_t)(pc.sumlen / pc.used),
-            pc.used > 1 && pc.t_last > pc.t_first ? (pc.used - 1) * 1000.0 / (double)(pc.t_last - pc.t_first) : 0.0, fn);
+        if (f) fclose(f);
+        say("  %-46s st %02x/%02x/%02x Y %3.0f Cb %5.1f Cr %5.1f chroma %5.2f | grain sp %5.2f t %5.2f | %zu B/frame %.2f fps -> %s\n",
+            name, s10, s12, s13, pc.sy / n, pc.scb / n, pc.scr / n, pc.sdev / n, pc.ssp / n,
+            pc.ntm ? pc.stm / pc.ntm : -1.0, (size_t)(pc.sumlen / pc.used),
+            pc.used > 1 && pc.t_last > pc.t_first ? (pc.used - 1) * 1000.0 / (double)(pc.t_last - pc.t_first) : 0.0,
+            fn);
         if (!shown_hdr && pc.last) {
             jpeg_facts(pc.last, pc.lastlen);
             shown_hdr = 1;
         }
     }
     for (size_t k = 0; k < sizeof keyregs; k++)
-        if (base[k] != 0xee)
-            go7007_i2c_write(g, 0x21, keyregs[k], base[k]);
-    if (!quick)
-        dump_adv(g, "after the probes (registers restored)");
+        if (base[k] != 0xee) go7007_i2c_write(g, 0x21, keyregs[k], base[k]);
+    if (!quick) dump_adv(g, "after the probes (registers restored)");
     say("st = ADV7180 status 0x10/0x12/0x13. Send go7007-pic-*.jpg and the report.\n");
     mjpeg_free(pc.mj);
     pc.mj = NULL;
@@ -506,10 +514,11 @@ static void picture_probes(go7007_t *g)
 }
 
 
-/* ---- throughput probes (DIAG_THROUGHPUT=1): the encoder has been delivering only 8-10 KB/s whatever the bitrate, and the
- * picture lags a register write by ~35 frames, so the host's read path is suspected. With the encoder streaming, measure
- * bytes/s of the video endpoint with synchronous reads of different sizes, then with Linux-style queues of outstanding
- * asynchronous transfers (8 x 16 KB on 0x86), then also draining the interrupt endpoint 0x84 and the audio endpoint 0x88. */
+/* ---- throughput probes (DIAG_THROUGHPUT=1): the encoder has been delivering only 8-10 KB/s whatever the bitrate, and
+ * the picture lags a register write by ~35 frames, so the host's read path is suspected. With the encoder streaming,
+ * measure bytes/s of the video endpoint with synchronous reads of different sizes, then with Linux-style queues of
+ * outstanding asynchronous transfers (8 x 16 KB on 0x86), then also draining the interrupt endpoint 0x84 and the audio
+ * endpoint 0x88. */
 struct atx {
     unsigned long bytes, done, errs;
     int active, stop, kind; /* 0 video, 1 audio, 2 interrupt */
@@ -532,16 +541,15 @@ static void LIBUSB_CALL on_atx(struct libusb_transfer *t)
                 const int v = (int16_t)(t->buffer[i] | t->buffer[i + 1] << 8), av = v < 0 ? -v : v;
                 a->asum += av;
                 a->asamp++;
-                if (av > a->apeak)
-                    a->apeak = av;
+                if (av > a->apeak) a->apeak = av;
             }
             for (int i = 0; i < t->actual_length && a->a16n < 16; i++)
                 a->a16[a->a16n++] = t->buffer[i];
         }
         if (a->kind == 2 && t->actual_length >= 4 && a->nev < 12)
-            snprintf(a->ev[a->nev++], sizeof a->ev[0], "%02x%02x,%02x%02x", t->buffer[1], t->buffer[0], t->buffer[3], t->buffer[2]);
-        if (!a->stop && libusb_submit_transfer(t) == 0)
-            return;
+            snprintf(a->ev[a->nev++], sizeof a->ev[0], "%02x%02x,%02x%02x", t->buffer[1], t->buffer[0], t->buffer[3],
+                     t->buffer[2]);
+        if (!a->stop && libusb_submit_transfer(t) == 0) return;
     } else if (t->status != LIBUSB_TRANSFER_CANCELLED) {
         a->errs++;
     }
@@ -558,19 +566,17 @@ static void sync_probe(go7007_t *g, int size, int secs, int with_audio)
         alarm(90);
 #endif
         int got = 0, ag = 0;
-        if (with_audio)
-            go7007_read_audio(g, abuf, sizeof abuf, &ag, 50);
+        if (with_audio) go7007_read_audio(g, abuf, sizeof abuf, &ag, 50);
         long r0 = now_ms();
         go7007_read_video(g, buf, size, &got, 1000);
         long dt = now_ms() - r0;
-        if (dt > longest)
-            longest = dt;
+        if (dt > longest) longest = dt;
         bytes += (unsigned long)got;
         reads++;
     }
     long el = now_ms() - t0;
-    say("  sync reads of %6d B%s: %8lu bytes in %lu reads over %ld ms = %6.1f KB/s (longest read %ld ms)\n", size, with_audio ? " + audio poll" : "              ",
-        bytes, reads, el, (double)bytes / 1.024 / (double)el, longest);
+    say("  sync reads of %6d B%s: %8lu bytes in %lu reads over %ld ms = %6.1f KB/s (longest read %ld ms)\n", size,
+        with_audio ? " + audio poll" : "              ", bytes, reads, el, (double)bytes / 1.024 / (double)el, longest);
 }
 
 static unsigned long ap_abytes; /* audio bytes seen by the last async_probe */
@@ -593,8 +599,7 @@ static void async_probe(go7007_t *g, int nvid, int size, int with_intr, int with
         const int len = kind == 0 ? size : kind == 1 ? 4096 : 16;
         struct libusb_transfer *t = libusb_alloc_transfer(0);
         uint8_t *b = malloc((size_t)len);
-        if (!t || !b)
-            break;
+        if (!t || !b) break;
         if (kind == 2)
             libusb_fill_interrupt_transfer(t, vh, 0x84, b, len, on_atx, &st[2], 0);
         else
@@ -627,14 +632,16 @@ static void async_probe(go7007_t *g, int nvid, int size, int with_intr, int with
 #endif
         libusb_handle_events_timeout(vctx, &tv);
     }
-    say("  async: %d x %5d B video%s%s: video %8lu bytes in %lu transfers over %ld ms = %6.1f KB/s", nvid, size, with_intr ? " + interrupt ep" : "",
-        with_audio ? " + 8 audio" : "", st[0].bytes, st[0].done, el, (double)st[0].bytes / 1.024 / (double)el);
+    say("  async: %d x %5d B video%s%s: video %8lu bytes in %lu transfers over %ld ms = %6.1f KB/s", nvid, size,
+        with_intr ? " + interrupt ep" : "", with_audio ? " + 8 audio" : "", st[0].bytes, st[0].done, el,
+        (double)st[0].bytes / 1.024 / (double)el);
     ap_abytes = st[1].bytes;
     ap_apeak = st[1].apeak;
     if (with_audio) {
         say(", audio %lu bytes", st[1].bytes);
         if (st[1].bytes) {
-            say(" (peak %d, mean |x| %.1f, first bytes", st[1].apeak, st[1].asamp ? st[1].asum / (double)st[1].asamp : 0.0);
+            say(" (peak %d, mean |x| %.1f, first bytes", st[1].apeak,
+                st[1].asamp ? st[1].asum / (double)st[1].asamp : 0.0);
             for (int k = 0; k < st[1].a16n; k++)
                 say(" %02x", st[1].a16[k]);
             say(")");
@@ -645,8 +652,7 @@ static void async_probe(go7007_t *g, int nvid, int size, int with_intr, int with
         for (unsigned k = 0; k < st[2].nev; k++)
             say(" (%s)", st[2].ev[k]);
     }
-    if (st[0].errs || st[1].errs || st[2].errs)
-        say(" [errors %lu/%lu/%lu]", st[0].errs, st[1].errs, st[2].errs);
+    if (st[0].errs || st[1].errs || st[2].errs) say(" [errors %lu/%lu/%lu]", st[0].errs, st[1].errs, st[2].errs);
     say("\n");
     if (st[0].active || st[1].active || st[2].active)
         say("  (%d transfers did not cancel in time)\n", st[0].active + st[1].active + st[2].active);
@@ -667,8 +673,8 @@ static void throughput_probes(go7007_t *g)
 }
 
 
-/* ---- S-Video probes (DIAG_SVIDEO=1): plug an S-Video source into the S-Video jack. Scan every ADV7180 input, count lock
- * readings, and grab a picture from each input that locks, to measure its colour and sharpness. */
+/* ---- S-Video probes (DIAG_SVIDEO=1): plug an S-Video source into the S-Video jack. Scan every ADV7180 input, count
+ * lock readings, and grab a picture from each input that locks, to measure its colour and sharpness. */
 static void svideo_probes(go7007_t *g)
 {
     say("\n== 7d. S-Video probes (DIAG_SVIDEO is set) ==\n");
@@ -676,8 +682,7 @@ static void svideo_probes(go7007_t *g)
     pc.mj = mjpeg_new();
     int found = 0;
     for (int mode = 0; mode < 9; mode++) {
-        if (mode == 4)
-            continue; /* the composite jack, already known */
+        if (mode == 4) continue; /* the composite jack, already known */
         go7007_set_input_mode(g, mode);
         nanosleep(&(struct timespec){1, 200 * 1000 * 1000}, NULL);
         int locks = 0;
@@ -691,7 +696,8 @@ static void svideo_probes(go7007_t *g)
             go7007_i2c_read(g, 0x21, 0x13, &s13);
             locks += s10 & 1;
         }
-        say("  input %d (%s%d): %d/10 lock readings, status 0x10=%02x 0x13=%02x", mode, mode < 6 ? "composite AIN" : "Y/C pair ", mode < 6 ? mode + 1 : mode - 5, locks, s10, s13);
+        say("  input %d (%s%d): %d/10 lock readings, status 0x10=%02x 0x13=%02x", mode,
+            mode < 6 ? "composite AIN" : "Y/C pair ", mode < 6 ? mode + 1 : mode - 5, locks, s10, s13);
         if (locks < 5) {
             say("\n");
             continue;
@@ -705,25 +711,25 @@ static void svideo_probes(go7007_t *g)
         char fn[40];
         snprintf(fn, sizeof fn, "go7007-svid-%d.jpg", mode);
         FILE *f = fopen(fn, "wb");
-        if (f && pc.last)
-            fwrite(pc.last, 1, pc.lastlen, f);
-        if (f)
-            fclose(f);
+        if (f && pc.last) fwrite(pc.last, 1, pc.lastlen, f);
+        if (f) fclose(f);
         const double n = pc.used;
-        say(": LOCK. Y %3.0f Cb %5.1f Cr %5.1f chroma %5.2f grain sp %5.2f t %5.2f -> %s\n", pc.sy / n, pc.scb / n, pc.scr / n, pc.sdev / n, pc.ssp / n,
-            pc.ntm ? pc.stm / pc.ntm : -1.0, fn);
+        say(": LOCK. Y %3.0f Cb %5.1f Cr %5.1f chroma %5.2f grain sp %5.2f t %5.2f -> %s\n", pc.sy / n, pc.scb / n,
+            pc.scr / n, pc.sdev / n, pc.ssp / n, pc.ntm ? pc.stm / pc.ntm : -1.0, fn);
     }
     go7007_set_input_mode(g, 4);
-    say("%s\n", found ? "locked inputs are listed above (the pictures are go7007-svid-N.jpg)" : "no input other than the composite one locked: no source on the S-Video jack, or a different standard");
+    say("%s\n",
+        found ? "locked inputs are listed above (the pictures are go7007-svid-N.jpg)"
+              : "no input other than the composite one locked: no source on the S-Video jack, or a different standard");
     mjpeg_free(pc.mj);
     pc.mj = NULL;
 }
 
-/* ---- audio probes (DIAG_AUDIO=1): the audio endpoint 0x88 has never delivered a byte. The ADV7180 has no audio output, so
- * the clock and data lines of the audio chip are a mystery. Sweep the encoder's I2S setup (mode, master or slave,
- * clock dividers; the encode firmware is rebuilt and restarted for each), then pull the EZ-USB port pins 0-4 low one at a
- * time (one may enable or select the audio chip), each time looking for any bytes on 0x88. Play sound into the DVC170's
- * audio jacks first. */
+/* ---- audio probes (DIAG_AUDIO=1): the audio endpoint 0x88 has never delivered a byte. The ADV7180 has no audio
+ * output, so the clock and data lines of the audio chip are a mystery. Sweep the encoder's I2S setup (mode, master or
+ * slave, clock dividers; the encode firmware is rebuilt and restarted for each), then pull the EZ-USB port pins 0-4 low
+ * one at a time (one may enable or select the audio chip), each time looking for any bytes on 0x88. Play sound into the
+ * DVC170's audio jacks first. */
 static void note_audio(void)
 {
     if (ap_apeak) {
@@ -749,8 +755,7 @@ static int restart_encoder(go7007_t *g, const uint8_t *boot, size_t bl, const ui
             step = "encoder start";
             r = go7007_start(g, tmpl, tl);
         }
-        if (!r)
-            return 0;
+        if (!r) return 0;
         say("(restart attempt %d: %s failed: %s) ", attempt, step, libusb_strerror(r));
         nanosleep(&(struct timespec){0, 700 * 1000 * 1000}, NULL);
     }
@@ -759,7 +764,11 @@ static int restart_encoder(go7007_t *g, const uint8_t *boot, size_t bl, const ui
 
 static void audio_probes(go7007_t *g, const uint8_t *boot, size_t bl, const uint8_t *tmpl, size_t tl)
 {
-    static const struct { const char *name; unsigned flags; int bclk, main; } cfg[] = {
+    static const struct {
+        const char *name;
+        unsigned flags;
+        int bclk, main;
+    } cfg[] = {
         {"I2S mode 1, slave (as built)", 0x101, 8, 2},
         {"I2S mode 1, master", 0x10101, 8, 2},
         {"I2S mode 0, slave", 0x100, 8, 2},
@@ -797,10 +806,10 @@ static void audio_probes(go7007_t *g, const uint8_t *boot, size_t bl, const uint
         fails = 0;
         async_probe(g, 8, 16384, 1, 1, 4);
         note_audio();
-        if (ap_abytes && best < 0)
-            best = k;
+        if (ap_abytes && best < 0) best = k;
     }
-    say("%s\n", best >= 0 ? "AUDIO DATA arrived with at least one configuration, see the lines above" : "no configuration produced audio bytes");
+    say("%s\n", best >= 0 ? "AUDIO DATA arrived with at least one configuration, see the lines above"
+                          : "no configuration produced audio bytes");
     /* EZ-USB port pins: pins 5 and 6 are the decoder's I2C isolation and reset, so only 0-4 */
     if (!quick) {
         const int k = best >= 0 ? best : 1;
@@ -822,20 +831,21 @@ static void audio_probes(go7007_t *g, const uint8_t *boot, size_t bl, const uint
             go7007_vendor(g, 0x40, 0x7f7f, 0, NULL, 0, 0);
         }
     }
-    /* the encoder's own GPIO pins (direction 0x3c82, data 0x3c80): one may mute or enable the audio chip. Full-rate master clocks. */
+    /* the encoder's own GPIO pins (direction 0x3c82, data 0x3c80): one may mute or enable the audio chip. Full-rate
+     * master clocks. */
     {
         go7007_fw_set_audio(0x10101, 48000, 4, 1);
         int rr = restart_encoder(g, boot, bl, tmpl, tl);
-        if (rr)
-            say("  GPIO tests skipped: the encoder would not restart (%s)\n", libusb_strerror(rr));
+        if (rr) say("  GPIO tests skipped: the encoder would not restart (%s)\n", libusb_strerror(rr));
         if (!rr) {
             uint16_t dir0 = 0, dat0 = 0;
             go7007_read_addr(g, 0x3c82, &dir0);
             go7007_read_addr(g, 0x3c80, &dat0);
             say("  GO7007 GPIO pins (master, bclk 4 main 1): direction 0x3c82=%04x, data 0x3c80=%04x\n", dir0, dat0);
-            /* the direction register reads 0 after boot, which in the Linux driver's use means all outputs, driven by the data
-             * register (00ff: pins 0-7 high). The sweep below that sets direction bits may have made pins inputs rather than
-             * driving them, so first drive pins with the direction left alone: pins 0-7 low one at a time, pins 8-15 high. */
+            /* the direction register reads 0 after boot, which in the Linux driver's use means all outputs, driven by
+             * the data register (00ff: pins 0-7 high). The sweep below that sets direction bits may have made pins
+             * inputs rather than driving them, so first drive pins with the direction left alone: pins 0-7 low one at a
+             * time, pins 8-15 high. */
             say("  GPIO data only, direction left at %04x:\n", dir0);
             for (int pin = 0; pin < 16; pin++) {
 #ifndef _WIN32
@@ -873,7 +883,8 @@ static void audio_probes(go7007_t *g, const uint8_t *boot, size_t bl, const uint
             go7007_init_decoder(g);
         }
     }
-    say("%s\n", audio_seen ? "NON-ZERO AUDIO was seen: see the marked lines" : "every audio sample in every test was exactly zero");
+    say("%s\n", audio_seen ? "NON-ZERO AUDIO was seen: see the marked lines"
+                           : "every audio sample in every test was exactly zero");
     go7007_fw_set_audio(0, 0, 0, 0);
     say("end of audio probes\n");
 }
@@ -907,8 +918,7 @@ int main(int argc, char **argv)
         FILE *f = fopen(argv[k], "rb");
         uint8_t *b = malloc(1 << 20);
         size_t n = f && b ? fread(b, 1, 1 << 20, f) : 0;
-        if (f)
-            fclose(f);
+        if (f) fclose(f);
         if (!n) {
             say("cannot read %s\n", argv[k]);
             return 2;
@@ -922,8 +932,7 @@ int main(int argc, char **argv)
     say("boot image: %zu bytes, encode template: %zu bytes\n\n", bl, tl);
 
     say("== 1. USB enumeration ==\n");
-    if (!stage_usb())
-        goto summary;
+    if (!stage_usb()) goto summary;
 
     say("== 2. open and claim interface 0 ==\n");
     go7007_t *g = NULL;
@@ -949,17 +958,14 @@ int main(int argc, char **argv)
     uint16_t gp[3] = {0xffff, 0xffff, 0xffff};
     int gpok = 1;
     for (int k = 0; k < 3; k++)
-        if (go7007_read_addr(g, (uint16_t)(0x3c80 + k), &gp[k]))
-            gpok = 0;
+        if (go7007_read_addr(g, (uint16_t)(0x3c80 + k), &gp[k])) gpok = 0;
     say("gpio 0x3c80=%04x 0x3c81=%04x 0x3c82=%04x   (a working DVC170 gave 00ff 003f 0000)\n", gp[0], gp[1], gp[2]);
     int ndev = 0, have21 = 0;
     for (int a = 0x08; a < 0x78; a++) {
         uint8_t v;
-        if (go7007_i2c_read(g, (uint8_t)a, 0x00, &v) || v == 0xff)
-            continue;
+        if (go7007_i2c_read(g, (uint8_t)a, 0x00, &v) || v == 0xff) continue;
         ndev++;
-        if (a == 0x21)
-            have21 = 1;
+        if (a == 0x21) have21 = 1;
         say("i2c 0x%02x answers; regs 0x00-0x1f:", a);
         for (int reg = 0; reg < 0x20; reg++)
             say(" %02x", go7007_i2c_read(g, (uint8_t)a, (uint8_t)reg, &v) ? 0xee : v);
@@ -969,7 +975,8 @@ int main(int argc, char **argv)
     if (!gpok)
         result("encoder registers", "FAIL", "HPI register reads fail");
     else if (!have21 && ndev)
-        result("i2c scan", "FAIL", "devices answer, but not the SAA7115 at 0x21: this unit has a different decoder, send the report");
+        result("i2c scan", "FAIL",
+               "devices answer, but not the SAA7115 at 0x21: this unit has a different decoder, send the report");
     else if (!have21)
         result("i2c scan", "FAIL", "nothing answers on the I2C bus (a different board revision?)");
     else
@@ -983,8 +990,10 @@ int main(int argc, char **argv)
         result("decoder setup", "FAIL", libusb_strerror(r));
     } else {
         /* the same registers go7007_init_decoder writes last: they must read back what was written */
-        static const struct chk_t { uint8_t reg, want; } saa[] = {{0x85, 0x20}, {0x87, 0x01}, {0xcc, 0xd0}, {0xcd, 0x02}, {0xce, 0xf8}, {0, 0}},
-                                                   adv[] = {{0x00, 0x34}, {0x04, 0xc5}, {0xe6, 0x4f}, {0, 0}};
+        static const struct chk_t {
+            uint8_t reg, want;
+        } saa[] = {{0x85, 0x20}, {0x87, 0x01}, {0xcc, 0xd0}, {0xcd, 0x02}, {0xce, 0xf8}, {0, 0}},
+          adv[] = {{0x00, 0x34}, {0x04, 0xc5}, {0xe6, 0x4f}, {0, 0}};
         const int is_adv = go7007_decoder_is_adv7180(g);
         say("decoder chip: %s\n", is_adv ? "ADV7180 (Analog Devices)" : "SAA7115 (Philips)");
         const struct chk_t *chk = is_adv ? adv : saa;
@@ -992,7 +1001,8 @@ int main(int argc, char **argv)
         for (size_t i = 0; chk[i].want; i++) {
             uint8_t v = 0xee;
             go7007_i2c_read(g, 0x21, chk[i].reg, &v);
-            say("  reg 0x%02x = %02x (wrote %02x)%s\n", chk[i].reg, v, chk[i].want, v == chk[i].want ? "" : "  MISMATCH");
+            say("  reg 0x%02x = %02x (wrote %02x)%s\n", chk[i].reg, v, chk[i].want,
+                v == chk[i].want ? "" : "  MISMATCH");
             bad += v != chk[i].want;
         }
         dec_ok = !bad;
@@ -1002,7 +1012,9 @@ int main(int argc, char **argv)
     say("== 6. video signal ==\n");
     if (have21) {
         const int is_adv = go7007_decoder_is_adv7180(g);
-        static const struct { int lo, hi; } rng[] = {{0x00, 0x1f}, {0x80, 0x8f}, {0x00, 0x1f}, {0xe0, 0xef}};
+        static const struct {
+            int lo, hi;
+        } rng[] = {{0x00, 0x1f}, {0x80, 0x8f}, {0x00, 0x1f}, {0xe0, 0xef}};
         for (size_t k = is_adv ? 2 : 0; k < (is_adv ? 4u : 2u); k++) {
             say("decoder regs 0x%02x-0x%02x after setup:", rng[k].lo, rng[k].hi);
             for (int reg = rng[k].lo; reg <= rng[k].hi; reg++) {
@@ -1026,7 +1038,8 @@ int main(int argc, char **argv)
         }
         say("\n");
         if (is_adv) {
-            static const char *std[] = {"NTSC-M/J", "NTSC-4.43", "PAL-M", "PAL-60", "PAL-B/G/H/I/D", "SECAM", "PAL-Combination N", "SECAM-525"};
+            static const char *std[] = {"NTSC-M/J", "NTSC-4.43",         "PAL-M",    "PAL-60", "PAL-B/G/H/I/D",
+                                        "SECAM",    "PAL-Combination N", "SECAM-525"};
             uint8_t s10 = 0;
             go7007_i2c_read(g, 0x21, 0x10, &s10);
             say("ADV7180 status 0x10=%02x: in lock %s, colour locked %s, standard %s\n", s10, s10 & 1 ? "yes" : "no",
@@ -1034,7 +1047,9 @@ int main(int argc, char **argv)
         }
         say("lock: %s, standard: %s\n", st & 1 ? "yes" : "NO", st & 0x20 ? "60 Hz" : "50 Hz");
         if (!(st & 1))
-            result("video signal", "FAIL", "decoder does not lock: nothing on the composite input, wrong input, or no sync. The encoder test below still runs");
+            result(
+                "video signal", "FAIL",
+                "decoder does not lock: nothing on the composite input, wrong input, or no sync. The encoder test below still runs");
         else if (!(st & 0x20))
             result("video signal", "FAIL", "PAL (50 Hz) source: the encoder here is NTSC only");
         else
@@ -1046,7 +1061,8 @@ int main(int argc, char **argv)
     say("== 6b. input scan (which decoder input sees a picture) ==\n");
     if (have21) {
         const int is_adv = go7007_decoder_is_adv7180(g);
-        say("mode: lock (input names for the %s)\n", is_adv ? "ADV7180: composite AIN1-6, S-Video AIN1/2, 3/4, 5/6" : "SAA7115");
+        say("mode: lock (input names for the %s)\n",
+            is_adv ? "ADV7180: composite AIN1-6, S-Video AIN1/2, 3/4, 5/6" : "SAA7115");
         int best = -1, bestc = -1; /* first input that locks, and first that locks with colour (ADV7180 status bit 2) */
         for (int mode = 0; mode < (is_adv ? 9 : 10); mode++) {
             uint8_t st = 0, raw = 0xee;
@@ -1059,27 +1075,30 @@ int main(int argc, char **argv)
             go7007_i2c_read(g, 0x21, is_adv ? 0x10 : 0x1f, &raw);
             int live = st & 1;
             if (is_adv)
-                say("  %d (%s%d): raw %02x %s%s\n", mode, mode < 6 ? "composite AIN" : "S-Video pair ", mode < 6 ? mode + 1 : mode - 5, raw,
-                    live ? "lock" : "none", live ? "   <- picture" : "");
+                say("  %d (%s%d): raw %02x %s%s\n", mode, mode < 6 ? "composite AIN" : "S-Video pair ",
+                    mode < 6 ? mode + 1 : mode - 5, raw, live ? "lock" : "none", live ? "   <- picture" : "");
             else
-                say("  %d (%s%d): raw %02x %s%s\n", mode, mode < 6 ? "composite AI1" : "S-Video pair ", mode < 6 ? mode + 1 : mode - 5, raw,
-                    live ? "lock" : "none", live ? "   <- picture" : "");
-            if (live && best < 0)
-                best = mode;
-            if (live && is_adv && (raw & 4) && bestc < 0)
-                bestc = mode;
+                say("  %d (%s%d): raw %02x %s%s\n", mode, mode < 6 ? "composite AI1" : "S-Video pair ",
+                    mode < 6 ? mode + 1 : mode - 5, raw, live ? "lock" : "none", live ? "   <- picture" : "");
+            if (live && best < 0) best = mode;
+            if (live && is_adv && (raw & 4) && bestc < 0) bestc = mode;
         }
         if (is_adv && bestc >= 0 && bestc != best) {
-            say("input %d locks first but without colour (luma only: another source is on the S-Video jack?); streaming from input %d, which has colour\n", best, bestc);
+            say("input %d locks first but without colour (luma only: another source is on the S-Video jack?); streaming from input %d, which has colour\n",
+                best, bestc);
             best = bestc;
         }
         go7007_set_input(g, 0); /* the apps' composite input */
         if (best >= 0 && best != (go7007_decoder_is_adv7180(g) ? 4 : 0))
             go7007_set_input_mode(g, best); /* stream from where the picture is */
         if (best >= 0)
-            result("input scan", "PASS", best == (go7007_decoder_is_adv7180(g) ? 4 : 0) ? "the picture is on the apps' composite input" : "a picture is on another input than the apps' composite one: tell me which");
+            result("input scan", "PASS",
+                   best == (go7007_decoder_is_adv7180(g) ? 4 : 0)
+                       ? "the picture is on the apps' composite input"
+                       : "a picture is on another input than the apps' composite one: tell me which");
         else
-            result("input scan", "FAIL", "no input mode shows a picture: no source connected, a dead jack, or the signal is not NTSC/PAL");
+            result("input scan", "FAIL",
+                   "no input mode shows a picture: no source connected, a dead jack, or the signal is not NTSC/PAL");
     } else {
         result("input scan", "SKIP", "no decoder");
     }
@@ -1108,14 +1127,16 @@ int main(int argc, char **argv)
                 go7007_i2c_read(g, 0x21, 0x87, &r87);
                 int changed = a || b;
                 woke |= changed;
-                say("  pin %d = %d: pins read %04x, status %02x %02x, regs 0x85=%02x 0x87=%02x%s%s\n", pin, val, back, a, b, r85, r87,
-                    changed ? "   <- status changed" : "", r85 != 0x20 || r87 != 0x01 ? "   <- decoder registers changed (reset?)" : "");
+                say("  pin %d = %d: pins read %04x, status %02x %02x, regs 0x85=%02x 0x87=%02x%s%s\n", pin, val, back,
+                    a, b, r85, r87, changed ? "   <- status changed" : "",
+                    r85 != 0x20 || r87 != 0x01 ? "   <- decoder registers changed (reset?)" : "");
             }
             go7007_write_addr(g, 0x3c80, dat0);
             go7007_write_addr(g, 0x3c82, dir0);
         }
         go7007_init_decoder(g); /* in case a pin reset it */
-        result("gpio probe", woke ? "PASS" : "FAIL", woke ? "a pin changed the decoder status: tell me which" : "no pin changed the decoder status");
+        result("gpio probe", woke ? "PASS" : "FAIL",
+               woke ? "a pin changed the decoder status: tell me which" : "no pin changed the decoder status");
     }
 
     if (have21 && getenv("DIAG_EZGPIO")) {
@@ -1139,11 +1160,16 @@ int main(int argc, char **argv)
             go7007_i2c_read(g, 0x21, 0x1f, &b);
             go7007_i2c_read(g, 0x21, 0x85, &r85);
             woke |= a || b;
-            say("  write 0x40 value %04x: result %d, read back %d bytes %02x %02x %02x, status %02x %02x, reg 0x85=%02x%s\n", vals[k], w, rn,
-                rb[0], rb[1], rb[2], a, b, r85, a || b ? "   <- status changed" : "");
+            say("  write 0x40 value %04x: result %d, read back %d bytes %02x %02x %02x, status %02x %02x, reg 0x85=%02x%s\n",
+                vals[k], w, rn, rb[0], rb[1], rb[2], a, b, r85, a || b ? "   <- status changed" : "");
         }
-        result("ez-usb gpio probe", n < 0 ? "SKIP" : woke ? "PASS" : "FAIL",
-               n < 0 ? "the bridge does not know request 0x41" : woke ? "a setting changed the decoder status: tell me which" : "no setting changed the decoder status");
+        result("ez-usb gpio probe",
+               n < 0  ? "SKIP"
+               : woke ? "PASS"
+                      : "FAIL",
+               n < 0  ? "the bridge does not know request 0x41"
+               : woke ? "a setting changed the decoder status: tell me which"
+                      : "no setting changed the decoder status");
     }
 
     if (have21 && getenv("DIAG_EZRESET")) {
@@ -1167,10 +1193,10 @@ int main(int argc, char **argv)
             go7007_i2c_read(g, 0x21, 0x1e, &st1);
             go7007_i2c_read(g, 0x21, 0x1f, &st2);
             int reset = !ar && after != before;
-            say("  pin %d low: reg 0x85 before %02x, while low %s%02x, after release %s%02x, status %02x %02x%s\n", pin, before,
-                lr ? "(read failed) " : "", low, ar ? "(read failed) " : "", after, st1, st2, reset ? "   <- decoder was reset" : "");
-            if (reset && cand < 0)
-                cand = pin;
+            say("  pin %d low: reg 0x85 before %02x, while low %s%02x, after release %s%02x, status %02x %02x%s\n", pin,
+                before, lr ? "(read failed) " : "", low, ar ? "(read failed) " : "", after, st1, st2,
+                reset ? "   <- decoder was reset" : "");
+            if (reset && cand < 0) cand = pin;
         }
         go7007_vendor(g, 0x40, 0x7f7f, 0, NULL, 0, 0);
         if (cand >= 0) {
@@ -1181,7 +1207,9 @@ int main(int argc, char **argv)
             go7007_vendor(g, 0x40, 0x7f7f, 0, NULL, 0, 0);
             nanosleep(&ts, NULL);
             /* the decoder as the reset left it, before any setup of ours */
-            static const struct { int lo, hi; } dr[] = {{0x00, 0x1f}, {0x40, 0x4f}, {0x80, 0x8f}};
+            static const struct {
+                int lo, hi;
+            } dr[] = {{0x00, 0x1f}, {0x40, 0x4f}, {0x80, 0x8f}};
             for (size_t k = 0; k < sizeof dr / sizeof *dr; k++) {
                 say("regs 0x%02x-0x%02x straight after the reset:", dr[k].lo, dr[k].hi);
                 for (int reg = dr[k].lo; reg <= dr[k].hi; reg++) {
@@ -1213,7 +1241,10 @@ int main(int argc, char **argv)
             }
             say("\n");
             char msg[96];
-            snprintf(msg, sizeof msg, live ? "the decoder status is alive after a reset: the reset line is pin %d" : "pin %d resets the decoder, but the status stays 00", cand);
+            snprintf(msg, sizeof msg,
+                     live ? "the decoder status is alive after a reset: the reset line is pin %d"
+                          : "pin %d resets the decoder, but the status stays 00",
+                     cand);
             result("reset-line search", live ? "PASS" : "FAIL", msg);
         } else {
             result("reset-line search", "FAIL", "no single pin reset the decoder");
@@ -1262,8 +1293,7 @@ int main(int argc, char **argv)
         uint8_t ver[16];
         for (int i = 0; i < 16; i++) {
             go7007_i2c_write(g, 0x21, 0x00, (uint8_t)i);
-            if (go7007_i2c_read(g, 0x21, 0x00, &ver[i]))
-                ver[i] = 0xee;
+            if (go7007_i2c_read(g, 0x21, 0x00, &ver[i])) ver[i] = 0xee;
             int c = ver[i] & 0x0f;
             name[i] = (char)(c < 10 ? '0' + c : 'a' + c - 10);
         }
@@ -1273,22 +1303,26 @@ int main(int argc, char **argv)
             say(" %02x", ver[i]);
         say("\nname: %s\n", name);
         go7007_init_decoder(g); /* reg 0 is the ADV7180's input control: undo the writes above */
-        const char *chip = !memcmp(name, "0123456789abcdef", 16) ? "ADV7180 (reg 0 is a plain register)"
-                         : !memcmp(name + 1, "f7115", 5) ? "SAA7115" : !memcmp(name + 1, "f7114", 5) ? "SAA7114"
-                         : !memcmp(name + 1, "f7113", 5) ? "SAA7113" : !memcmp(name, "0000", 4) ? "GM7113C (SAA7113 clone)"
-                         : !memcmp(name, "1111111111111111", 16) ? "CJC7113 (SAA7113 clone)" : "unknown";
+        const char *chip = !memcmp(name, "0123456789abcdef", 16)   ? "ADV7180 (reg 0 is a plain register)"
+                           : !memcmp(name + 1, "f7115", 5)         ? "SAA7115"
+                           : !memcmp(name + 1, "f7114", 5)         ? "SAA7114"
+                           : !memcmp(name + 1, "f7113", 5)         ? "SAA7113"
+                           : !memcmp(name, "0000", 4)              ? "GM7113C (SAA7113 clone)"
+                           : !memcmp(name, "1111111111111111", 16) ? "CJC7113 (SAA7113 clone)"
+                                                                   : "unknown";
         say("chip: %s\n", chip);
         int known = strstr(chip, "7115") || strstr(chip, "7114") || strstr(chip, "ADV7180");
-        result("decoder chip id", known ? "PASS" : "FAIL", known ? "a chip the setup knows" : "unknown decoder: the setup may be for the wrong chip");
+        result("decoder chip id", known ? "PASS" : "FAIL",
+               known ? "a chip the setup knows" : "unknown decoder: the setup may be for the wrong chip");
     }
 
     if (have21 && getenv("DIAG_SAA7113")) {
         /* Linux gm7113c_init (composite AI11), then the 7113 output setup: the encoder stream below runs with it */
         say("== 6h. SAA7113/GM7113C setup (DIAG_SAA7113 is set) ==\n");
-        static const uint8_t t[] = {0x01, 0x08, 0x02, 0xc0, 0x03, 0x33, 0x04, 0x00, 0x05, 0x00, 0x06, 0xe9, 0x07, 0x0d,
-                                    0x08, 0x98, 0x09, 0x01, 0x0a, 0x80, 0x0b, 0x47, 0x0c, 0x40, 0x0d, 0x00, 0x0e, 0x01,
-                                    0x0f, 0x2a, 0x10, 0x00, 0x11, 0x0c, 0x12, 0x01, 0x13, 0x00, 0x14, 0x00, 0x15, 0x00,
-                                    0x16, 0x00, 0x17, 0x00};
+        static const uint8_t t[] = {0x01, 0x08, 0x02, 0xc0, 0x03, 0x33, 0x04, 0x00, 0x05, 0x00, 0x06, 0xe9,
+                                    0x07, 0x0d, 0x08, 0x98, 0x09, 0x01, 0x0a, 0x80, 0x0b, 0x47, 0x0c, 0x40,
+                                    0x0d, 0x00, 0x0e, 0x01, 0x0f, 0x2a, 0x10, 0x00, 0x11, 0x0c, 0x12, 0x01,
+                                    0x13, 0x00, 0x14, 0x00, 0x15, 0x00, 0x16, 0x00, 0x17, 0x00};
         static const uint8_t modes[] = {0xc0, 0xc1, 0xc2, 0xc3, 0xc6, 0xc7, 0xc8, 0xc9};
         for (size_t m = 0; m < sizeof modes; m++) {
             for (size_t k = 0; k < sizeof t; k += 2)
@@ -1306,9 +1340,9 @@ int main(int argc, char **argv)
 
     if (getenv("DIAG_I2CMAP")) {
         /* Read-only: for every 7-bit address do the controller's read cycle (as go7007_i2c_read does, register 0) and
-         * record the data AND the controller's status register 0x1402 afterwards. Write-only chips (most audio codecs) read
-         * 0xff, but an address that acknowledges may leave a different status than an empty one. Nothing is written to
-         * any device. */
+         * record the data AND the controller's status register 0x1402 afterwards. Write-only chips (most audio codecs)
+         * read 0xff, but an address that acknowledges may leave a different status than an empty one. Nothing is
+         * written to any device. */
         say("== 6i. I2C acknowledge map (DIAG_I2CMAP is set) ==\n");
         static uint16_t stat[128], stat2[128];
         static uint8_t data[128];
@@ -1320,8 +1354,7 @@ int main(int argc, char **argv)
             uint16_t st = 0, d = 0;
             int w = 0;
             for (; w < 10; w++) {
-                if (go7007_read_addr(g, 0x1402, &st) || !(st & 7))
-                    break;
+                if (go7007_read_addr(g, 0x1402, &st) || !(st & 7)) break;
                 nanosleep(&(struct timespec){0, 20 * 1000 * 1000}, NULL);
             }
             go7007_write_addr(g, 0x1406, 0);
@@ -1331,8 +1364,7 @@ int main(int argc, char **argv)
             int ready = 0;
             for (w = 0; w < 10; w++) {
                 nanosleep(&(struct timespec){0, 5 * 1000 * 1000}, NULL);
-                if (go7007_read_addr(g, 0x1402, &st))
-                    break;
+                if (go7007_read_addr(g, 0x1402, &st)) break;
                 if (st & 8) {
                     ready = 1;
                     break;
@@ -1351,14 +1383,15 @@ int main(int argc, char **argv)
             int n = 0;
             for (int a2 = 0x03; a2 < 0x78; a2++)
                 n += stat[a2] == stat[a1] && stat2[a2] == stat2[a1];
-            if (n > bestn)
-                bestn = n, modal = stat[a1], modal2 = stat2[a1];
+            if (n > bestn) bestn = n, modal = stat[a1], modal2 = stat2[a1];
         }
-        say("typical empty address: status while reading %04x, after %04x, data ff (%d of %d addresses look like that)\n", modal, modal2, bestn, 0x78 - 0x03);
+        say("typical empty address: status while reading %04x, after %04x, data ff (%d of %d addresses look like that)\n",
+            modal, modal2, bestn, 0x78 - 0x03);
         int odd = 0;
         for (int addr = 0x03; addr < 0x78; addr++) {
             if (stat[addr] != modal || stat2[addr] != modal2 || data[addr] != 0xff || !ok[addr]) {
-                say("  0x%02x: data %02x, status %04x then %04x%s%s\n", addr, data[addr], stat[addr], stat2[addr], ok[addr] ? "" : " (never ready)",
+                say("  0x%02x: data %02x, status %04x then %04x%s%s\n", addr, data[addr], stat[addr], stat2[addr],
+                    ok[addr] ? "" : " (never ready)",
                     addr == 0x21 ? "   <- the ADV7180" : "   <- DIFFERENT from an empty address");
                 odd++;
             }
@@ -1379,8 +1412,7 @@ int main(int argc, char **argv)
             say("interrupts from the encoder after start (event, data):");
             for (int k = 0; k < 16; k++) {
                 int iv, id;
-                if (go7007_read_interrupt(g, &iv, &id, k ? 300 : 800))
-                    break;
+                if (go7007_read_interrupt(g, &iv, &id, k ? 300 : 800)) break;
                 say(" (%04x,%04x)", iv, id);
             }
             say("\n");
@@ -1416,18 +1448,16 @@ int main(int argc, char **argv)
                     break;
                 }
             }
-            say("video endpoint 0x86: %lu bytes in %lu reads (%lu timeouts); audio endpoint 0x88 not polled (a timed-out poll stalls the video)\n", raw, reads,
-                timeouts);
+            say("video endpoint 0x86: %lu bytes in %lu reads (%lu timeouts); audio endpoint 0x88 not polled (a timed-out poll stalls the video)\n",
+                raw, reads, timeouts);
             if (nfirst) {
                 say("first %zu video bytes (a JPEG frame starts ff d8):\n", nfirst);
                 hexdump(first, nfirst);
             }
-            if (dump)
-                fclose(dump);
+            if (dump) fclose(dump);
             say("stream parser: %u frames (%zu-%zu bytes), decoder: %u ok, %u failed", fs.frames, fs.minlen, fs.maxlen,
                 fs.ok, fs.bad);
-            if (fs.ok)
-                say(", picture %dx%d, mean luma %u (16 = black, 235 = white)", fs.w, fs.h, fs.meany);
+            if (fs.ok) say(", picture %dx%d, mean luma %u (16 = black, 235 = white)", fs.w, fs.h, fs.meany);
             say("\nfiles written for the report: go7007-stream.bin (raw video endpoint, up to 4 MB), go7007-frame.jpg\n");
             mjpeg_free(fs.mj);
             if (raw && getenv("DIAG_THROUGHPUT")) {
@@ -1443,7 +1473,8 @@ int main(int argc, char **argv)
                     picture_probes(g);
                     result("picture probes", "PASS", "see section 7b");
                 } else {
-                    result("picture probes", "SKIP", "the probes write ADV7180 registers; this unit has another decoder");
+                    result("picture probes", "SKIP",
+                           "the probes write ADV7180 registers; this unit has another decoder");
                 }
             }
             if (raw && getenv("DIAG_AUDIO")) {
@@ -1451,9 +1482,12 @@ int main(int argc, char **argv)
                 result("audio probes", "PASS", "see section 7e");
             }
             if (!raw)
-                result("video stream", "FAIL", "the encoder started but sent no data on endpoint 0x86 (it normally waits for a video signal: check the input scan above)");
+                result(
+                    "video stream", "FAIL",
+                    "the encoder started but sent no data on endpoint 0x86 (it normally waits for a video signal: check the input scan above)");
             else if (!fs.frames)
-                result("video stream", "FAIL", "data arrives, but the parser found no JPEG frame: send go7007-stream.bin");
+                result("video stream", "FAIL",
+                       "data arrives, but the parser found no JPEG frame: send go7007-stream.bin");
             else if (!fs.ok)
                 result("video stream", "FAIL", "frames found, but the decoder rejects them: send go7007-frame.jpg");
             else
@@ -1469,10 +1503,11 @@ summary:
     say("== summary ==\n");
     for (int i = 0; i < nstage; i++)
         say("  %-4s %s\n", stage_res[i], stage_name[i]);
-    say("\n%s\n", nfail ? "Some stages failed. Unplug the device, wait 5 seconds, plug it in, and send the report file, go7007-stream.bin and go7007-frame.jpg if they exist (and tell which\n"
-                         "operating system and which USB port or hub this was)."
-                       : "All stages passed.");
-    if (rep)
-        fclose(rep);
+    say("\n%s\n",
+        nfail
+            ? "Some stages failed. Unplug the device, wait 5 seconds, plug it in, and send the report file, go7007-stream.bin and go7007-frame.jpg if they exist (and tell which\n"
+              "operating system and which USB port or hub this was)."
+            : "All stages passed.");
+    if (rep) fclose(rep);
     return nfail ? 1 : 0;
 }

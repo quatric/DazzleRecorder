@@ -9,8 +9,7 @@
 static int load(const char *path, uint8_t **buf, size_t *len)
 {
     FILE *f = fopen(path, "rb");
-    if (!f)
-        return -1;
+    if (!f) return -1;
     *buf = malloc(1 << 17);
     *len = *buf ? fread(*buf, 1, 1 << 17, f) : 0;
     fclose(f);
@@ -48,8 +47,7 @@ int main(int argc, char **argv)
     /* The bus read has no NACK flag: an empty address reads 0xff, so only other values mean a device. */
     for (int a = 0x08; a < 0x78; a++) {
         uint8_t v;
-        if (go7007_i2c_read(g, (uint8_t)a, 0x00, &v) || v == 0xff)
-            continue;
+        if (go7007_i2c_read(g, (uint8_t)a, 0x00, &v) || v == 0xff) continue;
         printf("i2c 0x%02x: reg 0x00 = 0x%02x; regs 0x00-0x1f:", a, v);
         for (int reg = 0; reg < 0x20; reg++)
             printf(" %02x", go7007_i2c_read(g, (uint8_t)a, (uint8_t)reg, &v) ? 0xee : v);

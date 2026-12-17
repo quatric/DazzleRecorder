@@ -10,20 +10,27 @@
 #include <time.h>
 
 static volatile sig_atomic_t stop;
-static void on_sig(int s) { (void)s; stop = 1; }
+static void on_sig(int s)
+{
+    (void)s;
+    stop = 1;
+}
 
 static uint8_t *load(const char *path, size_t *len)
 {
     FILE *f = fopen(path, "rb");
-    if (!f)
-        return NULL;
+    if (!f) return NULL;
     uint8_t *b = malloc(1 << 20);
     *len = b ? fread(b, 1, 1 << 20, f) : 0;
     fclose(f);
     return *len ? b : NULL;
 }
 
-struct sink { FILE *f; unsigned frames; size_t bytes; };
+struct sink {
+    FILE *f;
+    unsigned frames;
+    size_t bytes;
+};
 static void on_frame(void *ctx, const uint8_t *jpeg, size_t len)
 {
     struct sink *s = ctx;
@@ -32,7 +39,14 @@ static void on_frame(void *ctx, const uint8_t *jpeg, size_t len)
     s->bytes += len;
 }
 
-#define STEP(call, what) do { int r_ = (call); if (r_) { fprintf(stderr, "%s: %s\n", what, libusb_strerror(r_)); goto fail; } } while (0)
+#define STEP(call, what)                                                                                               \
+    do {                                                                                                               \
+        int r_ = (call);                                                                                               \
+        if (r_) {                                                                                                      \
+            fprintf(stderr, "%s: %s\n", what, libusb_strerror(r_));                                                    \
+            goto fail;                                                                                                 \
+        }                                                                                                              \
+    } while (0)
 
 int main(int argc, char **argv)
 {
@@ -56,8 +70,9 @@ int main(int argc, char **argv)
     STEP(go7007_init_decoder(g), "decoder setup");
     uint8_t s1f = 0;
     go7007_decoder_status(g, &s1f);
-    printf("decoder %s: %s, %s\n", go7007_decoder_is_adv7180(g) ? "ADV7180" : "SAA7115", s1f & 1 ? "locked" : "no signal", s1f & 0x20 ? "60 Hz" : "50 Hz");
-    {   /* read back what the decoder setup should have written: 02=00 09=53 80=20 83=01 85=20 87=01 */
+    printf("decoder %s: %s, %s\n", go7007_decoder_is_adv7180(g) ? "ADV7180" : "SAA7115",
+           s1f & 1 ? "locked" : "no signal", s1f & 0x20 ? "60 Hz" : "50 Hz");
+    { /* read back what the decoder setup should have written: 02=00 09=53 80=20 83=01 85=20 87=01 */
         static const uint8_t regs[] = {0x02, 0x09, 0x80, 0x83, 0x85, 0x87, 0x88, 0xcc, 0xcd, 0xce, 0xcf};
         printf("decoder readback:");
         for (size_t i = 0; i < sizeof regs; i++) {

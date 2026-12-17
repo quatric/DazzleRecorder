@@ -32,11 +32,11 @@
 
 #include "known_devices.h"
 
-#define APP_NAME      L"DazzleRecorder"
-#define REG_KEY       L"SOFTWARE\\DazzleRecorder"
-#define CERT_CN       L"DazzleRecorder local driver certificate"
-#define IFACE_GUID    "{6D3AC5D1-9F45-4E3B-8B0A-2F7C4F1E9A53}"
-#define WDF_COINST    L"WdfCoInstaller01009.dll"
+#define APP_NAME   L"DazzleRecorder"
+#define REG_KEY    L"SOFTWARE\\DazzleRecorder"
+#define CERT_CN    L"DazzleRecorder local driver certificate"
+#define IFACE_GUID "{6D3AC5D1-9F45-4E3B-8B0A-2F7C4F1E9A53}"
+#define WDF_COINST L"WdfCoInstaller01009.dll"
 
 #ifndef INSTALLFLAG_FORCE
 #define INSTALLFLAG_FORCE 0x00000001
@@ -46,13 +46,13 @@
 #endif
 
 #if defined(__aarch64__) || defined(_M_ARM64)
-#define INF_ARCH "NTarm64"
+#define INF_ARCH     "NTarm64"
 #define HAVE_LIBUSBK 0
 #elif defined(__x86_64__) || defined(_M_X64)
-#define INF_ARCH "NTamd64"
+#define INF_ARCH     "NTamd64"
 #define HAVE_LIBUSBK 1
 #else
-#define INF_ARCH "NTx86"
+#define INF_ARCH     "NTx86"
 #define HAVE_LIBUSBK 1
 #endif
 
@@ -83,10 +83,9 @@ static void fail(const char *what)
 static int is_elevated(void)
 {
     HANDLE tok;
-    TOKEN_ELEVATION el = { 0 };
+    TOKEN_ELEVATION el = {0};
     DWORD len;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok))
-        return 0;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) return 0;
     int ok;
     if (GetTokenInformation(tok, TokenElevation, &el, sizeof(el), &len)) {
         ok = el.TokenIsElevated;
@@ -98,8 +97,7 @@ static int is_elevated(void)
         ok = AllocateAndInitializeSid(&nt, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0,
                                       &admins) &&
              CheckTokenMembership(NULL, admins, &member) && member;
-        if (admins)
-            FreeSid(admins);
+        if (admins) FreeSid(admins);
     }
     CloseHandle(tok);
     return ok;
@@ -117,7 +115,7 @@ static void os_version(DWORD *major, DWORD *minor)
 {
     /* GetVersionEx lies to unmanifested programs; ask ntdll */
     typedef LONG(WINAPI * fn_t)(OSVERSIONINFOW *);
-    OSVERSIONINFOW v = { sizeof(v) };
+    OSVERSIONINFOW v = {sizeof(v)};
     fn_t f = (fn_t)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion");
     if (f && f(&v) == 0) {
         *major = v.dwMajorVersion;
@@ -133,8 +131,7 @@ static int winusb_has_isoch(void)
 {
     HMODULE h = LoadLibraryW(L"winusb.dll");
     int ok = h && GetProcAddress(h, "WinUsb_ReadIsochPipeAsap");
-    if (h)
-        FreeLibrary(h);
+    if (h) FreeLibrary(h);
     return ok;
 }
 
@@ -142,8 +139,7 @@ static void exe_dir(wchar_t *out, size_t len)
 {
     GetModuleFileNameW(NULL, out, (DWORD)len);
     wchar_t *s = wcsrchr(out, L'\\');
-    if (s)
-        *s = 0;
+    if (s) *s = 0;
 }
 
 /* Re-runs this program elevated with the same arguments and returns its exit code. */
@@ -162,7 +158,7 @@ static int relaunch_elevated(void)
     }
     while (*args == L' ')
         args++;
-    SHELLEXECUTEINFOW se = { sizeof(se) };
+    SHELLEXECUTEINFOW se = {sizeof(se)};
     se.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NO_CONSOLE;
     se.lpVerb = L"runas";
     se.lpFile = exe;
@@ -182,7 +178,7 @@ static int relaunch_elevated(void)
 /* ---- devices ---- */
 
 typedef struct {
-    wchar_t hwid[128];   /* the hardware ID to install on (MI_00 node, or the device if not composite) */
+    wchar_t hwid[128]; /* the hardware ID to install on (MI_00 node, or the device if not composite) */
     wchar_t instance[256];
     wchar_t service[64];
     const char *name;
@@ -192,13 +188,11 @@ typedef struct {
 static int match_hwid(const wchar_t *id, int *index, int *mi)
 {
     unsigned vid, pid;
-    if (_wcsnicmp(id, L"USB\\VID_", 8) || swscanf(id + 8, L"%4x&PID_%4x", &vid, &pid) != 2)
-        return 0;
+    if (_wcsnicmp(id, L"USB\\VID_", 8) || swscanf(id + 8, L"%4x&PID_%4x", &vid, &pid) != 2) return 0;
     for (size_t i = 0; i < KNOWN_DEVICE_COUNT; i++)
         if (known_devices[i].vid == vid && known_devices[i].pid == pid) {
             const wchar_t *m = wcsstr(id, L"&MI_");
-            if (!m)
-                m = wcsstr(id, L"&mi_");
+            if (!m) m = wcsstr(id, L"&mi_");
             *index = (int)i;
             *mi = m ? (int)wcstol(m + 4, NULL, 16) : -1;
             return 1;
@@ -211,21 +205,19 @@ static int match_hwid(const wchar_t *id, int *index, int *mi)
 static int find_targets(target_t *t, int max)
 {
     HDEVINFO set = SetupDiGetClassDevsW(NULL, L"USB", NULL, DIGCF_ALLCLASSES | DIGCF_PRESENT);
-    if (set == INVALID_HANDLE_VALUE)
-        return 0;
+    if (set == INVALID_HANDLE_VALUE) return 0;
     int n = 0;
-    int has_iface[KNOWN_DEVICE_COUNT] = { 0 };
+    int has_iface[KNOWN_DEVICE_COUNT] = {0};
     target_t parents[16];
     int np = 0;
-    SP_DEVINFO_DATA d = { sizeof(d) };
+    SP_DEVINFO_DATA d = {sizeof(d)};
     for (DWORD i = 0; SetupDiEnumDeviceInfo(set, i, &d); i++) {
-        wchar_t ids[2048] = { 0 };
+        wchar_t ids[2048] = {0};
         if (!SetupDiGetDeviceRegistryPropertyW(set, &d, SPDRP_HARDWAREID, NULL, (BYTE *)ids, sizeof(ids) - 4, NULL))
             continue;
         int idx, mi;
-        if (!match_hwid(ids, &idx, &mi) || (mi != -1 && mi != 0))
-            continue;
-        target_t x = { 0 };
+        if (!match_hwid(ids, &idx, &mi) || (mi != -1 && mi != 0)) continue;
+        target_t x = {0};
         x.name = known_devices[idx].name;
         /* the second ID drops REV_: "USB\VID_xxxx&PID_xxxx[&MI_00]" */
         const wchar_t *second = ids + wcslen(ids) + 1;
@@ -234,19 +226,16 @@ static int find_targets(target_t *t, int max)
         SetupDiGetDeviceRegistryPropertyW(set, &d, SPDRP_SERVICE, NULL, (BYTE *)x.service, sizeof(x.service) - 2, NULL);
         if (mi == 0) {
             has_iface[idx] = 1;
-            if (n < max)
-                t[n++] = x;
+            if (n < max) t[n++] = x;
         } else if (np < 16) {
             /* a parent bound to usbccgp has MI_ children; remember the others */
-            if (_wcsicmp(x.service, L"usbccgp"))
-                parents[np++] = x;
+            if (_wcsicmp(x.service, L"usbccgp")) parents[np++] = x;
         }
     }
     SetupDiDestroyDeviceInfoList(set);
     for (int i = 0; i < np && n < max; i++) {
         int idx, mi;
-        if (match_hwid(parents[i].hwid, &idx, &mi) && !has_iface[idx])
-            t[n++] = parents[i];
+        if (match_hwid(parents[i].hwid, &idx, &mi) && !has_iface[idx]) t[n++] = parents[i];
     }
     return n;
 }
@@ -256,8 +245,7 @@ static int find_targets(target_t *t, int max)
 static int write_file(const wchar_t *path, const char *data)
 {
     HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h == INVALID_HANDLE_VALUE)
-        return 0;
+    if (h == INVALID_HANDLE_VALUE) return 0;
     DWORD w;
     BOOL ok = WriteFile(h, data, (DWORD)strlen(data), &w, NULL);
     CloseHandle(h);
@@ -281,8 +269,7 @@ static void append_models(char *inf, size_t len, const target_t *t, int nt)
         append(inf, len, "\"%s (Interface 0)\" = Install, USB\\VID_%04X&PID_%04X&MI_00\r\n", known_devices[i].name,
                known_devices[i].vid, known_devices[i].pid);
     for (int i = 0; i < nt; i++)
-        if (!wcsstr(t[i].hwid, L"&MI_"))
-            append(inf, len, "\"%s\" = Install, %ls\r\n", t[i].name, t[i].hwid);
+        if (!wcsstr(t[i].hwid, L"&MI_")) append(inf, len, "\"%s\" = Install, %ls\r\n", t[i].name, t[i].hwid);
     append(inf, len, "\r\n");
 }
 
@@ -306,23 +293,24 @@ static void make_inf(char *inf, size_t len, int libusbk, const target_t *t, int 
                "HKR,,Security,,\"" ACCESS_SDDL "\"\r\n\r\n",
                catalog ? "CatalogFile = dazzle.cat\r\n" : "", st.wMonth, st.wDay, st.wYear);
         append_models(inf, len, t, nt);
-        append(inf, len,
-               "[Install]\r\nCopyFiles = Drivers_CopyFiles\r\n\r\n"
-               "[Install.HW]\r\nAddReg = Dev_AddReg\r\n\r\n"
-               "[Dev_AddReg]\r\nHKR,,DeviceInterfaceGUIDs,0x10000,\"" IFACE_GUID "\"\r\n"
-               "HKR,,Security,,\"" ACCESS_SDDL "\"\r\n\r\n"
-               "[Install.Services]\r\nAddService = libusbK, 0x00000002, Service_Install\r\n\r\n"
-               "[Service_Install]\r\nDisplayName = \"libusbK USB driver\"\r\nServiceType = 1\r\nStartType = 3\r\n"
-               "ErrorControl = 1\r\nServiceBinary = %%12%%\\libusbK.sys\r\n\r\n"
-               "[Install.CoInstallers]\r\nAddReg = CoInstallers_AddReg\r\nCopyFiles = CoInstallers_CopyFiles\r\n\r\n"
-               "[CoInstallers_AddReg]\r\nHKR,,CoInstallers32,0x00010000,\"WdfCoInstaller01009.dll,WdfCoInstaller\"\r\n\r\n"
-               "[Install.Wdf]\r\nKmdfService = libusbK, Wdf_Install\r\n\r\n"
-               "[Wdf_Install]\r\nKmdfLibraryVersion = 1.9\r\n\r\n"
-               "[DestinationDirs]\r\nDrivers_CopyFiles = 12\r\nCoInstallers_CopyFiles = 11\r\n\r\n"
-               "[Drivers_CopyFiles]\r\nlibusbK.sys\r\n\r\n"
-               "[CoInstallers_CopyFiles]\r\nWdfCoInstaller01009.dll\r\n\r\n"
-               "[SourceDisksNames]\r\n1 = \"DazzleRecorder driver\",,,\r\n\r\n"
-               "[SourceDisksFiles]\r\nlibusbK.sys = 1\r\nWdfCoInstaller01009.dll = 1\r\n");
+        append(
+            inf, len,
+            "[Install]\r\nCopyFiles = Drivers_CopyFiles\r\n\r\n"
+            "[Install.HW]\r\nAddReg = Dev_AddReg\r\n\r\n"
+            "[Dev_AddReg]\r\nHKR,,DeviceInterfaceGUIDs,0x10000,\"" IFACE_GUID "\"\r\n"
+            "HKR,,Security,,\"" ACCESS_SDDL "\"\r\n\r\n"
+            "[Install.Services]\r\nAddService = libusbK, 0x00000002, Service_Install\r\n\r\n"
+            "[Service_Install]\r\nDisplayName = \"libusbK USB driver\"\r\nServiceType = 1\r\nStartType = 3\r\n"
+            "ErrorControl = 1\r\nServiceBinary = %%12%%\\libusbK.sys\r\n\r\n"
+            "[Install.CoInstallers]\r\nAddReg = CoInstallers_AddReg\r\nCopyFiles = CoInstallers_CopyFiles\r\n\r\n"
+            "[CoInstallers_AddReg]\r\nHKR,,CoInstallers32,0x00010000,\"WdfCoInstaller01009.dll,WdfCoInstaller\"\r\n\r\n"
+            "[Install.Wdf]\r\nKmdfService = libusbK, Wdf_Install\r\n\r\n"
+            "[Wdf_Install]\r\nKmdfLibraryVersion = 1.9\r\n\r\n"
+            "[DestinationDirs]\r\nDrivers_CopyFiles = 12\r\nCoInstallers_CopyFiles = 11\r\n\r\n"
+            "[Drivers_CopyFiles]\r\nlibusbK.sys\r\n\r\n"
+            "[CoInstallers_CopyFiles]\r\nWdfCoInstaller01009.dll\r\n\r\n"
+            "[SourceDisksNames]\r\n1 = \"DazzleRecorder driver\",,,\r\n\r\n"
+            "[SourceDisksFiles]\r\nlibusbK.sys = 1\r\nWdfCoInstaller01009.dll = 1\r\n");
     } else {
         append(inf, len,
                "; WinUSB driver for the Dazzle video interface, generated by dazzle-driver\r\n"
@@ -352,7 +340,7 @@ static int cat_add_file(HANDLE cat, const wchar_t *path, const wchar_t *name)
     BYTE hash[64];
     DWORD hlen = sizeof(hash);
     GUID subject;
-    SIP_DISPATCH_INFO sip = { sizeof(sip) };
+    SIP_DISPATCH_INFO sip = {sizeof(sip)};
     SIP_INDIRECT_DATA *ind = NULL;
     DWORD ilen = 0;
     if (!CryptCATAdminCalcHashFromFileHandle(f, &hlen, hash, 0)) {
@@ -388,8 +376,7 @@ static int cat_add_file(HANDLE cat, const wchar_t *path, const wchar_t *name)
     }
     ok = 1;
 out:
-    if (ind)
-        LocalFree(ind);
+    if (ind) LocalFree(ind);
     CloseHandle(f);
     return ok;
 }
@@ -404,8 +391,7 @@ static int make_catalog(const wchar_t *dir, const wchar_t *cat_path, int libusbk
     DeleteFileW(cat_path);
     HANDLE cat = CryptCATOpen((LPWSTR)cat_path, CRYPTCAT_OPEN_CREATENEW, prov, 0, 0);
     int ok = cat != INVALID_HANDLE_VALUE;
-    if (!ok)
-        fail("CryptCATOpen");
+    if (!ok) fail("CryptCATOpen");
     static wchar_t os[] = L"7X86,7X64,8X86,8X64,8ARM,_v63,_v63_X64,_v63_ARM,_v100,_v100_X64,_v100_ARM64";
     if (ok && !CryptCATPutCatAttrInfo(cat, (WCHAR *)L"OS",
                                       CRYPTCAT_ATTR_AUTHENTICATED | CRYPTCAT_ATTR_NAMEASCII | CRYPTCAT_ATTR_DATAASCII,
@@ -413,7 +399,7 @@ static int make_catalog(const wchar_t *dir, const wchar_t *cat_path, int libusbk
         fail("set catalog OS attribute");
         ok = 0;
     }
-    const wchar_t *files[] = { L"dazzle.inf", L"libusbK.sys", WDF_COINST };
+    const wchar_t *files[] = {L"dazzle.inf", L"libusbK.sys", WDF_COINST};
     int nfiles = libusbk ? 3 : 1;
     for (int i = 0; ok && i < nfiles; i++) {
         wchar_t p[MAX_PATH];
@@ -429,34 +415,62 @@ static int make_catalog(const wchar_t *dir, const wchar_t *cat_path, int libusbk
         fail("CryptCATPersistStore");
         ok = 0;
     }
-    if (cat != INVALID_HANDLE_VALUE)
-        CryptCATClose(cat);
+    if (cat != INVALID_HANDLE_VALUE) CryptCATClose(cat);
     CryptReleaseContext(prov, 0);
     return ok;
 }
 
 /* mssign32.dll's SignerSignEx; declared here as MinGW has no header for it */
-typedef struct { DWORD cbSize; LPCWSTR pwszFileName; HANDLE hFile; } SIGNER_FILE_INFO;
-typedef struct { DWORD cbSize; DWORD *pdwIndex; DWORD dwSubjectChoice; SIGNER_FILE_INFO *pSignerFileInfo; } SIGNER_SUBJECT_INFO;
-typedef struct { DWORD cbSize; PCCERT_CONTEXT pSigningCert; DWORD dwCertPolicy; HCERTSTORE hCertStore; } SIGNER_CERT_STORE_INFO;
-typedef struct { DWORD cbSize; DWORD dwCertChoice; SIGNER_CERT_STORE_INFO *pCertStoreInfo; HWND hwnd; } SIGNER_CERT;
-typedef struct { DWORD cbSize; ALG_ID algidHash; DWORD dwAttrChoice; void *pAttrAuthcode; PCRYPT_ATTRIBUTES psAuthenticated; PCRYPT_ATTRIBUTES psUnauthenticated; } SIGNER_SIGNATURE_INFO;
-typedef struct { DWORD cbSize; DWORD cbBlob; BYTE *pbBlob; } SIGNER_CONTEXT;
+typedef struct {
+    DWORD cbSize;
+    LPCWSTR pwszFileName;
+    HANDLE hFile;
+} SIGNER_FILE_INFO;
+typedef struct {
+    DWORD cbSize;
+    DWORD *pdwIndex;
+    DWORD dwSubjectChoice;
+    SIGNER_FILE_INFO *pSignerFileInfo;
+} SIGNER_SUBJECT_INFO;
+typedef struct {
+    DWORD cbSize;
+    PCCERT_CONTEXT pSigningCert;
+    DWORD dwCertPolicy;
+    HCERTSTORE hCertStore;
+} SIGNER_CERT_STORE_INFO;
+typedef struct {
+    DWORD cbSize;
+    DWORD dwCertChoice;
+    SIGNER_CERT_STORE_INFO *pCertStoreInfo;
+    HWND hwnd;
+} SIGNER_CERT;
+typedef struct {
+    DWORD cbSize;
+    ALG_ID algidHash;
+    DWORD dwAttrChoice;
+    void *pAttrAuthcode;
+    PCRYPT_ATTRIBUTES psAuthenticated;
+    PCRYPT_ATTRIBUTES psUnauthenticated;
+} SIGNER_SIGNATURE_INFO;
+typedef struct {
+    DWORD cbSize;
+    DWORD cbBlob;
+    BYTE *pbBlob;
+} SIGNER_CONTEXT;
 typedef HRESULT(WINAPI *SignerSignEx_t)(DWORD, SIGNER_SUBJECT_INFO *, SIGNER_CERT *, SIGNER_SIGNATURE_INFO *, void *,
                                         LPCWSTR, PCRYPT_ATTRIBUTES, LPVOID, SIGNER_CONTEXT **);
 typedef HRESULT(WINAPI *SignerFreeSignerContext_t)(SIGNER_CONTEXT *);
-#define SIGNER_SUBJECT_FILE 1
-#define SIGNER_CERT_STORE 2
+#define SIGNER_SUBJECT_FILE      1
+#define SIGNER_CERT_STORE        2
 #define SIGNER_CERT_POLICY_CHAIN 2
-#define SIGNER_NO_ATTR 0
+#define SIGNER_NO_ATTR           0
 
 static void remove_our_certs(void)
 {
-    const wchar_t *stores[] = { L"Root", L"TrustedPublisher" };
+    const wchar_t *stores[] = {L"Root", L"TrustedPublisher"};
     for (int s = 0; s < 2; s++) {
         HCERTSTORE st = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, CERT_SYSTEM_STORE_LOCAL_MACHINE, stores[s]);
-        if (!st)
-            continue;
+        if (!st) continue;
         PCCERT_CONTEXT c;
         while ((c = CertFindCertificateInStore(st, X509_ASN_ENCODING, 0, CERT_FIND_SUBJECT_STR_W, CERT_CN, NULL)))
             CertDeleteCertificateFromStore(c); /* frees c */
@@ -468,9 +482,8 @@ static int trust_cert(PCCERT_CONTEXT cert)
 {
     /* a copy without the key-provider property, so the stores hold the certificate only */
     PCCERT_CONTEXT bare = CertCreateCertificateContext(X509_ASN_ENCODING, cert->pbCertEncoded, cert->cbCertEncoded);
-    if (!bare)
-        return 0;
-    const wchar_t *stores[] = { L"Root", L"TrustedPublisher" };
+    if (!bare) return 0;
+    const wchar_t *stores[] = {L"Root", L"TrustedPublisher"};
     int ok = 1;
     for (int s = 0; s < 2; s++) {
         HCERTSTORE st = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, CERT_SYSTEM_STORE_LOCAL_MACHINE, stores[s]);
@@ -478,8 +491,7 @@ static int trust_cert(PCCERT_CONTEXT cert)
             fail("add certificate to the machine store");
             ok = 0;
         }
-        if (st)
-            CertCloseStore(st, 0);
+        if (st) CertCloseStore(st, 0);
     }
     CertFreeCertificateContext(bare);
     return ok;
@@ -510,23 +522,22 @@ static int sign_catalog(const wchar_t *cat_path, int sha256)
         fail("CertStrToName");
         goto out;
     }
-    LPSTR usages[] = { (LPSTR)szOID_PKIX_KP_CODE_SIGNING };
-    CERT_ENHKEY_USAGE eku = { 1, usages };
+    LPSTR usages[] = {(LPSTR)szOID_PKIX_KP_CODE_SIGNING};
+    CERT_ENHKEY_USAGE eku = {1, usages};
     if (!CryptEncodeObject(X509_ASN_ENCODING, X509_ENHANCED_KEY_USAGE, &eku, eku_buf, &eku_len)) {
         fail("encode key usage");
         goto out;
     }
-    CERT_EXTENSION ext = { (LPSTR)szOID_ENHANCED_KEY_USAGE, FALSE, { eku_len, eku_buf } };
-    CERT_EXTENSIONS exts = { 1, &ext };
-    CERT_NAME_BLOB subject = { name_len, name };
-    CRYPT_KEY_PROV_INFO kpi = { container, (LPWSTR)MS_ENH_RSA_AES_PROV_W, PROV_RSA_AES, CRYPT_MACHINE_KEYSET, 0, NULL,
-                                AT_SIGNATURE };
-    CRYPT_ALGORITHM_IDENTIFIER alg = { (LPSTR)(sha256 ? szOID_RSA_SHA256RSA : szOID_RSA_SHA1RSA), { 0, NULL } };
+    CERT_EXTENSION ext = {(LPSTR)szOID_ENHANCED_KEY_USAGE, FALSE, {eku_len, eku_buf}};
+    CERT_EXTENSIONS exts = {1, &ext};
+    CERT_NAME_BLOB subject = {name_len, name};
+    CRYPT_KEY_PROV_INFO kpi = {container,   (LPWSTR)MS_ENH_RSA_AES_PROV_W, PROV_RSA_AES, CRYPT_MACHINE_KEYSET, 0, NULL,
+                               AT_SIGNATURE};
+    CRYPT_ALGORITHM_IDENTIFIER alg = {(LPSTR)(sha256 ? szOID_RSA_SHA256RSA : szOID_RSA_SHA1RSA), {0, NULL}};
     SYSTEMTIME end;
     GetSystemTime(&end);
     end.wYear += 20;
-    if (end.wMonth == 2 && end.wDay == 29)
-        end.wDay = 28;
+    if (end.wMonth == 2 && end.wDay == 29) end.wDay = 28;
     cert = CertCreateSelfSignCertificate(prov, &subject, 0, &kpi, &alg, NULL, &end, &exts);
     if (!cert) {
         fail("create certificate");
@@ -542,15 +553,14 @@ static int sign_catalog(const wchar_t *cat_path, int sha256)
         goto out;
     }
     DWORD index = 0;
-    SIGNER_FILE_INFO fi = { sizeof(fi), cat_path, NULL };
-    SIGNER_SUBJECT_INFO subj = { sizeof(subj), &index, SIGNER_SUBJECT_FILE, &fi };
-    SIGNER_CERT_STORE_INFO csi = { sizeof(csi), cert, SIGNER_CERT_POLICY_CHAIN, NULL };
-    SIGNER_CERT sc = { sizeof(sc), SIGNER_CERT_STORE, &csi, NULL };
-    SIGNER_SIGNATURE_INFO sig = { sizeof(sig), sha256 ? CALG_SHA_256 : CALG_SHA1, SIGNER_NO_ATTR, NULL, NULL, NULL };
+    SIGNER_FILE_INFO fi = {sizeof(fi), cat_path, NULL};
+    SIGNER_SUBJECT_INFO subj = {sizeof(subj), &index, SIGNER_SUBJECT_FILE, &fi};
+    SIGNER_CERT_STORE_INFO csi = {sizeof(csi), cert, SIGNER_CERT_POLICY_CHAIN, NULL};
+    SIGNER_CERT sc = {sizeof(sc), SIGNER_CERT_STORE, &csi, NULL};
+    SIGNER_SIGNATURE_INFO sig = {sizeof(sig), sha256 ? CALG_SHA_256 : CALG_SHA1, SIGNER_NO_ATTR, NULL, NULL, NULL};
     SIGNER_CONTEXT *ctx = NULL;
     HRESULT hr = sign(0, &subj, &sc, &sig, NULL, NULL, NULL, NULL, &ctx);
-    if (ctx && free_ctx)
-        free_ctx(ctx);
+    if (ctx && free_ctx) free_ctx(ctx);
     if (FAILED(hr)) {
         SetLastError((DWORD)hr);
         fail("sign catalog");
@@ -559,15 +569,13 @@ static int sign_catalog(const wchar_t *cat_path, int sha256)
     remove_our_certs();
     ok = trust_cert(cert);
 out:
-    if (cert)
-        CertFreeCertificateContext(cert);
-    if (key)
-        CryptDestroyKey(key);
-    if (prov)
-        CryptReleaseContext(prov, 0);
+    if (cert) CertFreeCertificateContext(cert);
+    if (key) CryptDestroyKey(key);
+    if (prov) CryptReleaseContext(prov, 0);
     /* the private key is never needed again */
     HCRYPTPROV gone;
-    CryptAcquireContextW(&gone, container, MS_ENH_RSA_AES_PROV_W, PROV_RSA_AES, CRYPT_DELETEKEYSET | CRYPT_MACHINE_KEYSET);
+    CryptAcquireContextW(&gone, container, MS_ENH_RSA_AES_PROV_W, PROV_RSA_AES,
+                         CRYPT_DELETEKEYSET | CRYPT_MACHINE_KEYSET);
     return ok;
 }
 
@@ -586,8 +594,7 @@ static int reg_get(const wchar_t *name, wchar_t *out, DWORD len)
 {
     HKEY k;
     out[0] = 0;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, REG_KEY, 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &k))
-        return 0;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, REG_KEY, 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &k)) return 0;
     DWORD sz = len * 2, type;
     int ok = !RegQueryValueExW(k, name, NULL, &type, (BYTE *)out, &sz) && type == REG_SZ;
     RegCloseKey(k);
@@ -622,10 +629,8 @@ static int cmd_install(int force_winusb, int force_libusbk)
     DWORD major, minor;
     os_version(&major, &minor);
     int libusbk = HAVE_LIBUSBK && !winusb_has_isoch();
-    if (force_winusb)
-        libusbk = 0;
-    if (force_libusbk && HAVE_LIBUSBK)
-        libusbk = 1;
+    if (force_winusb) libusbk = 0;
+    if (force_libusbk && HAVE_LIBUSBK) libusbk = 1;
     int sha256 = major > 6 || (major == 6 && minor >= 2);
     say("Windows %lu.%lu: using %s.\n", (unsigned long)major, (unsigned long)minor,
         libusbk ? "libusbK (WinUSB has no isochronous transfers before Windows 8.1)" : "WinUSB");
@@ -650,8 +655,7 @@ static int cmd_install(int force_winusb, int force_libusbk)
         wchar_t src[MAX_PATH];
         exe_dir(src, MAX_PATH);
         wcscat(src, L"\\driver\\libusbK");
-        if (!copy_into(src, dir, L"libusbK.sys") || !copy_into(src, dir, WDF_COINST))
-            return 1;
+        if (!copy_into(src, dir, L"libusbK.sys") || !copy_into(src, dir, WDF_COINST)) return 1;
     }
 
     static char inf[16384];
@@ -670,8 +674,7 @@ static int cmd_install(int force_winusb, int force_libusbk)
             "testing, choose Continue Anyway.\n");
     } else {
         say("Signing the driver package...\n");
-        if (!make_catalog(dir, cat_path, libusbk) || !sign_catalog(cat_path, sha256))
-            return 1;
+        if (!make_catalog(dir, cat_path, libusbk) || !sign_catalog(cat_path, sha256)) return 1;
     }
 
     unstage_previous();
@@ -703,8 +706,7 @@ static int cmd_install(int force_winusb, int force_libusbk)
         int dup = 0;
         for (int j = 0; j < i; j++)
             dup |= !_wcsicmp(t[i].hwid, t[j].hwid);
-        if (dup)
-            continue;
+        if (dup) continue;
         say("Installing on %s (%ls)...\n", t[i].name, t[i].hwid);
         BOOL reboot = FALSE;
         if (update(NULL, t[i].hwid, inf_path, INSTALLFLAG_FORCE, &reboot)) {
@@ -714,8 +716,7 @@ static int cmd_install(int force_winusb, int force_libusbk)
             fail("install the driver on the device");
         }
     }
-    if (!done)
-        return 1;
+    if (!done) return 1;
     say("Done. The Dazzle now uses %s.%s\n", libusbk ? "libusbK" : "WinUSB",
         reboot_any ? " Restart Windows to finish." : "");
     return 0;
@@ -734,31 +735,26 @@ static int cmd_uninstall(void)
     typedef BOOL(WINAPI * uninst_t)(HWND, HDEVINFO, PSP_DEVINFO_DATA, DWORD, PBOOL);
     HMODULE nd = LoadLibraryW(L"newdev.dll");
     uninst_t uninst = nd ? (uninst_t)(void *)GetProcAddress(nd, "DiUninstallDevice") : NULL;
-    SP_DEVINFO_DATA d = { sizeof(d) };
+    SP_DEVINFO_DATA d = {sizeof(d)};
     for (DWORD i = 0; set != INVALID_HANDLE_VALUE && SetupDiEnumDeviceInfo(set, i, &d); i++) {
-        wchar_t ids[2048] = { 0 };
+        wchar_t ids[2048] = {0};
         int idx, mi;
         if (!SetupDiGetDeviceRegistryPropertyW(set, &d, SPDRP_HARDWAREID, NULL, (BYTE *)ids, sizeof(ids) - 4, NULL) ||
             !match_hwid(ids, &idx, &mi))
             continue;
         HKEY k = SetupDiOpenDevRegKey(set, &d, DICS_FLAG_GLOBAL, 0, DIREG_DRV, KEY_QUERY_VALUE);
-        if (k == INVALID_HANDLE_VALUE)
-            continue;
+        if (k == INVALID_HANDLE_VALUE) continue;
         wchar_t infpath[MAX_PATH] = L"";
         DWORD sz = sizeof(infpath) - 2, type;
         RegQueryValueExW(k, L"InfPath", NULL, &type, (BYTE *)infpath, &sz);
         RegCloseKey(k);
-        if (_wcsicmp(infpath, oem))
-            continue;
+        if (_wcsicmp(infpath, oem)) continue;
         BOOL reboot = FALSE;
         say("Removing the driver from %s...\n", known_devices[idx].name);
-        if (uninst ? !uninst(NULL, set, &d, 0, &reboot) : !SetupDiRemoveDevice(set, &d))
-            fail("remove device");
+        if (uninst ? !uninst(NULL, set, &d, 0, &reboot) : !SetupDiRemoveDevice(set, &d)) fail("remove device");
     }
-    if (set != INVALID_HANDLE_VALUE)
-        SetupDiDestroyDeviceInfoList(set);
-    if (!SetupUninstallOEMInfW(oem, SUOI_FORCEDELETE, NULL))
-        fail("remove the driver package");
+    if (set != INVALID_HANDLE_VALUE) SetupDiDestroyDeviceInfoList(set);
+    if (!SetupUninstallOEMInfW(oem, SUOI_FORCEDELETE, NULL)) fail("remove the driver package");
     remove_our_certs();
     reg_set(L"DriverInf", L"");
     DEVINST root;
@@ -777,8 +773,7 @@ static int cmd_status(void)
         say("Installed package: %ls (%ls)\n", oem, reg_get(L"Driver", drv, 32) ? drv : L"?");
     else
         say("No DazzleRecorder driver package installed.\n");
-    if (!nt)
-        say("No Dazzle plugged in.\n");
+    if (!nt) say("No Dazzle plugged in.\n");
     for (int i = 0; i < nt; i++)
         say("%s: %ls, driver %ls\n", t[i].name, t[i].instance, t[i].service[0] ? t[i].service : L"none");
     say("WinUSB isochronous transfers: %s\n", winusb_has_isoch() ? "yes" : "no (Windows 7/8.0: libusbK is used)");
@@ -792,10 +787,14 @@ int main(void)
     const wchar_t *cmd = L"install";
     int winusb = 0, libusbk = 0;
     for (int i = 1; argv && i < argc; i++) {
-        if (!wcscmp(argv[i], L"--quiet")) g_quiet = 1;
-        else if (!wcscmp(argv[i], L"--winusb")) winusb = 1;
-        else if (!wcscmp(argv[i], L"--libusbk")) libusbk = 1;
-        else if (argv[i][0] != L'-') cmd = argv[i];
+        if (!wcscmp(argv[i], L"--quiet"))
+            g_quiet = 1;
+        else if (!wcscmp(argv[i], L"--winusb"))
+            winusb = 1;
+        else if (!wcscmp(argv[i], L"--libusbk"))
+            libusbk = 1;
+        else if (argv[i][0] != L'-')
+            cmd = argv[i];
         else {
             say("usage: dazzle-driver [install [--winusb|--libusbk] | uninstall | status] [--quiet]\n");
             return 1;

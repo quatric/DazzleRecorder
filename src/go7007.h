@@ -43,9 +43,9 @@ int go7007_i2c_write(go7007_t *g, uint8_t addr, uint8_t reg, uint8_t val);
 void go7007_usb(go7007_t *g, void **ctx, void **handle);
 int go7007_read_video(go7007_t *g, uint8_t *buf, int len, int *got, unsigned timeout_ms);
 int go7007_read_audio(go7007_t *g, uint8_t *buf, int len, int *got, unsigned timeout_ms);
-/* Do not poll the audio endpoint with timeouts: on this device every expired bulk read stalls the whole interface for ~2 s
- * (video fell to 8 KB/s). go7007_audio_run keeps 8 transfers queued on 0x88 that never time out and hands the data to fn
- * from this thread, until *quit is set. Blocks; returns 0 or a libusb error. */
+/* Do not poll the audio endpoint with timeouts: on this device every expired bulk read stalls the whole interface for
+ * ~2 s (video fell to 8 KB/s). go7007_audio_run keeps 8 transfers queued on 0x88 that never time out and hands the data
+ * to fn from this thread, until *quit is set. Blocks; returns 0 or a libusb error. */
 typedef void (*go7007_audio_fn)(const uint8_t *buf, size_t len, void *ctx);
 int go7007_audio_run(go7007_t *g, volatile int *quit, go7007_audio_fn fn, void *ctx);
 

@@ -38,13 +38,13 @@ typedef int pipe_t;
 #endif
 
 #define VQUEUE 32
-#define ARING (48000 * 4 * 2) /* 2 s of 48 kHz s16 stereo */
+#define ARING  (48000 * 4 * 2) /* 2 s of 48 kHz s16 stereo */
 
 struct recorder {
     recorder_opts_t o;
 #ifdef _WIN32
     HANDLE proc;
-    HANDLE apipe_event;     /* overlapped connect/write on the audio pipe */
+    HANDLE apipe_event; /* overlapped connect/write on the audio pipe */
 #else
     pid_t pid;
 #endif
@@ -57,7 +57,7 @@ struct recorder {
 
     uint8_t *vq[VQUEUE];
     int vhead, vcount;
-    int started;            /* first video frame seen; audio before it is dropped */
+    int started; /* first video frame seen; audio before it is dropped */
 
     uint8_t *aring;
     size_t ahead, acount;
@@ -76,8 +76,7 @@ struct recorder {
 
 static void set_err(char *err, int errlen, const char *fmt, ...)
 {
-    if (!err || errlen <= 0)
-        return;
+    if (!err || errlen <= 0) return;
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(err, (size_t)errlen, fmt, ap);
@@ -91,16 +90,14 @@ static void set_err(char *err, int errlen, const char *fmt, ...)
 static int write_all(recorder_t *r, HANDLE h, const void *buf, size_t len)
 {
     const uint8_t *p = buf;
-    OVERLAPPED ov = { 0 };
+    OVERLAPPED ov = {0};
     int overlapped = h == r->afd; /* the audio named pipe is opened for overlapped I/O */
     ov.hEvent = r->apipe_event;
     while (len) {
         DWORD n = 0, chunk = len > (1u << 20) ? (1u << 20) : (DWORD)len;
         if (overlapped) {
-            if (!WriteFile(h, p, chunk, NULL, &ov) && GetLastError() != ERROR_IO_PENDING)
-                return -1;
-            if (!GetOverlappedResult(h, &ov, &n, TRUE))
-                return -1;
+            if (!WriteFile(h, p, chunk, NULL, &ov) && GetLastError() != ERROR_IO_PENDING) return -1;
+            if (!GetOverlappedResult(h, &ov, &n, TRUE)) return -1;
         } else if (!WriteFile(h, p, chunk, &n, NULL)) {
             return -1;
         }
@@ -118,20 +115,20 @@ static void close_pipe(pipe_t *h)
     }
 }
 
-static int child_exited(recorder_t *r) { return WaitForSingleObject(r->proc, 0) == WAIT_OBJECT_0; }
+static int child_exited(recorder_t *r)
+{
+    return WaitForSingleObject(r->proc, 0) == WAIT_OBJECT_0;
+}
 
 /* ffmpeg opens the audio pipe only after it has read the video header */
 static int connect_audio_pipe(recorder_t *r)
 {
-    OVERLAPPED ov = { 0 };
+    OVERLAPPED ov = {0};
     ov.hEvent = r->apipe_event;
-    if (ConnectNamedPipe(r->afd, &ov))
-        return 0;
+    if (ConnectNamedPipe(r->afd, &ov)) return 0;
     DWORD e = GetLastError();
-    if (e == ERROR_PIPE_CONNECTED)
-        return 0;
-    if (e != ERROR_IO_PENDING)
-        return -1;
+    if (e == ERROR_PIPE_CONNECTED) return 0;
+    if (e != ERROR_IO_PENDING) return -1;
     while (WaitForSingleObject(ov.hEvent, 200) == WAIT_TIMEOUT) {
         if (child_exited(r)) {
             CancelIo(r->afd);
@@ -145,8 +142,7 @@ static int connect_audio_pipe(recorder_t *r)
 static int is_file(const char *utf8)
 {
     wchar_t w[MAX_PATH * 2];
-    if (!MultiByteToWideChar(CP_UTF8, 0, utf8, -1, w, MAX_PATH * 2))
-        return 0;
+    if (!MultiByteToWideChar(CP_UTF8, 0, utf8, -1, w, MAX_PATH * 2)) return 0;
     DWORD a = GetFileAttributesW(w);
     return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
 }
@@ -155,17 +151,15 @@ static int exe_dir(char *out, size_t len)
 {
     wchar_t w[MAX_PATH * 2];
     DWORD n = GetModuleFileNameW(NULL, w, MAX_PATH * 2);
-    if (!n || n >= MAX_PATH * 2)
-        return -1;
+    if (!n || n >= MAX_PATH * 2) return -1;
     wchar_t *slash = wcsrchr(w, L'\\');
-    if (slash)
-        *slash = 0;
+    if (slash) *slash = 0;
     return WideCharToMultiByte(CP_UTF8, 0, w, -1, out, (int)len, NULL, NULL) ? 0 : -1;
 }
 
-#define EXE_NAME "ffmpeg.exe"
-#define PATH_SEP ";"
-#define DIR_SEP "\\"
+#define EXE_NAME   "ffmpeg.exe"
+#define PATH_SEP   ";"
+#define DIR_SEP    "\\"
 #define EXTRA_DIRS ""
 
 /* Command line quoting that CommandLineToArgvW and the MSVC runtime undo. */
@@ -174,9 +168,11 @@ static void append_arg(wchar_t *cmd, size_t cap, const char *arg)
     wchar_t w[2048];
     MultiByteToWideChar(CP_UTF8, 0, arg, -1, w, 2048);
     size_t n = wcslen(cmd);
-#define PUT(c) do { if (n + 1 < cap) cmd[n++] = (c); } while (0)
-    if (n)
-        PUT(L' ');
+#define PUT(c)                                                                                                         \
+    do {                                                                                                               \
+        if (n + 1 < cap) cmd[n++] = (c);                                                                               \
+    } while (0)
+    if (n) PUT(L' ');
     PUT(L'"');
     for (const wchar_t *p = w;; p++) {
         size_t bs = 0;
@@ -185,13 +181,16 @@ static void append_arg(wchar_t *cmd, size_t cap, const char *arg)
             bs++;
         }
         if (!*p) {
-            for (size_t i = 0; i < bs * 2; i++) PUT(L'\\');
+            for (size_t i = 0; i < bs * 2; i++)
+                PUT(L'\\');
             break;
         }
         if (*p == L'"') {
-            for (size_t i = 0; i < bs * 2 + 1; i++) PUT(L'\\');
+            for (size_t i = 0; i < bs * 2 + 1; i++)
+                PUT(L'\\');
         } else {
-            for (size_t i = 0; i < bs; i++) PUT(L'\\');
+            for (size_t i = 0; i < bs; i++)
+                PUT(L'\\');
         }
         PUT(*p);
     }
@@ -205,8 +204,7 @@ static int spawn_ffmpeg(recorder_t *r, const char *ffmpeg, const char **argv, ch
 {
     static volatile LONG counter;
     wchar_t pipename[96];
-    swprintf(pipename, 96, L"\\\\.\\pipe\\dvc100-audio-%lu-%ld", GetCurrentProcessId(),
-             InterlockedIncrement(&counter));
+    swprintf(pipename, 96, L"\\\\.\\pipe\\dvc100-audio-%lu-%ld", GetCurrentProcessId(), InterlockedIncrement(&counter));
     WideCharToMultiByte(CP_UTF8, 0, pipename, -1, audio_arg, (int)audio_len, NULL, NULL);
 
     r->apipe_event = CreateEventW(NULL, TRUE, FALSE, NULL);
@@ -218,7 +216,7 @@ static int spawn_ffmpeg(recorder_t *r, const char *ffmpeg, const char **argv, ch
         return -1;
     }
 
-    SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
+    SECURITY_ATTRIBUTES sa = {sizeof(sa), NULL, TRUE};
     HANDLE vread = NULL, nul;
     if (!CreatePipe(&vread, &r->vfd, &sa, 1 << 20)) {
         set_err(err, errlen, "cannot create the video pipe (error %lu)", GetLastError());
@@ -230,8 +228,7 @@ static int spawn_ffmpeg(recorder_t *r, const char *ffmpeg, const char **argv, ch
     wchar_t *cmd = malloc(32768 * sizeof(wchar_t));
     if (!cmd) {
         CloseHandle(vread);
-        if (nul != INVALID_HANDLE_VALUE)
-            CloseHandle(nul);
+        if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
         set_err(err, errlen, "out of memory");
         return -1;
     }
@@ -253,8 +250,7 @@ static int spawn_ffmpeg(recorder_t *r, const char *ffmpeg, const char **argv, ch
     DWORD e = GetLastError();
     free(cmd);
     CloseHandle(vread);
-    if (nul != INVALID_HANDLE_VALUE)
-        CloseHandle(nul);
+    if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
     if (!ok) {
         set_err(err, errlen, "cannot start %s (error %lu)", ffmpeg, e);
         return -1;
@@ -270,8 +266,7 @@ static int wait_child(recorder_t *r)
     WaitForSingleObject(r->proc, INFINITE);
     GetExitCodeProcess(r->proc, &code);
     CloseHandle(r->proc);
-    if (r->apipe_event)
-        CloseHandle(r->apipe_event);
+    if (r->apipe_event) CloseHandle(r->apipe_event);
     return code == 0 ? 0 : -1;
 }
 
@@ -284,8 +279,7 @@ static int write_all(recorder_t *r, int fd, const void *buf, size_t len)
     while (len) {
         ssize_t n = write(fd, p, len);
         if (n < 0) {
-            if (errno == EINTR)
-                continue;
+            if (errno == EINTR) continue;
             return -1;
         }
         p += n;
@@ -319,26 +313,23 @@ static int exe_dir(char *out, size_t len)
     char buf[4096];
 #ifdef __APPLE__
     uint32_t n = sizeof(buf);
-    if (_NSGetExecutablePath(buf, &n))
-        return -1;
+    if (_NSGetExecutablePath(buf, &n)) return -1;
 #elif defined(__linux__)
     ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
-    if (n <= 0)
-        return -1;
+    if (n <= 0) return -1;
     buf[n] = 0;
 #else
     return -1;
 #endif
     char *slash = strrchr(buf, '/');
-    if (slash)
-        *slash = 0;
+    if (slash) *slash = 0;
     snprintf(out, len, "%s", buf);
     return 0;
 }
 
-#define EXE_NAME "ffmpeg"
-#define PATH_SEP ":"
-#define DIR_SEP "/"
+#define EXE_NAME   "ffmpeg"
+#define PATH_SEP   ":"
+#define DIR_SEP    "/"
 /* GUI apps get a minimal PATH, so also try the usual Homebrew/MacPorts places */
 #define EXTRA_DIRS ":/opt/homebrew/bin:/usr/local/bin:/opt/local/bin:/usr/bin"
 
@@ -368,8 +359,7 @@ static int spawn_ffmpeg(recorder_t *r, const char *ffmpeg, const char **argv, ch
         int nul = open("/dev/null", O_WRONLY);
         dup2(vp[0], 0);
         dup2(ap[0], 3);
-        if (nul >= 0)
-            dup2(nul, 1);
+        if (nul >= 0) dup2(nul, 1);
         execv(ffmpeg, (char *const *)argv);
         _exit(127);
     }
@@ -415,21 +405,18 @@ const char *rec_find_ffmpeg(void)
 {
     static char found[4096];
     const char *env = getenv("DVC100_FFMPEG");
-    if (env && is_file(env))
-        return env;
+    if (env && is_file(env)) return env;
     char dir[4096];
     if (exe_dir(dir, sizeof(dir)) == 0) {
         snprintf(found, sizeof(found), "%s" DIR_SEP EXE_NAME, dir);
-        if (is_file(found))
-            return found;
+        if (is_file(found)) return found;
     }
     const char *path = getenv("PATH");
     char buf[8192];
     snprintf(buf, sizeof(buf), "%s" EXTRA_DIRS, path ? path : "");
     for (char *save = NULL, *d = strtok_r(buf, PATH_SEP, &save); d; d = strtok_r(NULL, PATH_SEP, &save)) {
         snprintf(found, sizeof(found), "%s" DIR_SEP EXE_NAME, d);
-        if (is_file(found))
-            return found;
+        if (is_file(found)) return found;
     }
     return NULL;
 }
@@ -491,13 +478,11 @@ static void *video_writer(void *arg)
             }
             pthread_mutex_lock(&r->lock);
             r->video_frames++;
-            if (copies > 1)
-                r->repeated++;
+            if (copies > 1) r->repeated++;
             double audio_t = (double)r->audio_in / r->o.audio_rate;
             double video_t = (double)(r->video_in + r->repeated - r->dropped) / fps;
             pthread_mutex_unlock(&r->lock);
-            if (audio_t - video_t < 1.5 / fps || copies > 30)
-                break;
+            if (audio_t - video_t < 1.5 / fps || copies > 30) break;
             copies++;
         } while (1);
     }
@@ -513,8 +498,7 @@ static void *audio_writer(void *arg)
 {
     recorder_t *r = arg;
     uint8_t buf[8192];
-    if (connect_audio_pipe(r))
-        __atomic_store_n(&r->failed, 1, __ATOMIC_RELEASE);
+    if (connect_audio_pipe(r)) __atomic_store_n(&r->failed, 1, __ATOMIC_RELEASE);
     for (;;) {
         pthread_mutex_lock(&r->lock);
         while (!r->acount && !r->closing)
@@ -530,8 +514,7 @@ static void *audio_writer(void *arg)
         r->acount -= n;
         pthread_mutex_unlock(&r->lock);
 
-        if (__atomic_load_n(&r->failed, __ATOMIC_ACQUIRE))
-            continue; /* keep draining so the ring never fills */
+        if (__atomic_load_n(&r->failed, __ATOMIC_ACQUIRE)) continue; /* keep draining so the ring never fills */
         if (write_all(r, r->afd, buf, n)) {
             __atomic_store_n(&r->failed, 1, __ATOMIC_RELEASE);
             continue;
@@ -545,15 +528,17 @@ static void *audio_writer(void *arg)
 }
 
 const rec_h264_level_t rec_h264_levels[REC_H264_LEVELS] = {
-    { "Standard (CRF 23)", 23, 0 }, { "High (CRF 20)", 20, 0 }, { "Maximum (CRF 17)", 17, 0 },
-    { "2 Mbit/s", 0, 2000 },        { "4 Mbit/s", 0, 4000 },    { "6 Mbit/s", 0, 6000 },
-    { "8 Mbit/s", 0, 8000 },        { "10 Mbit/s", 0, 10000 },  { "15 Mbit/s", 0, 15000 },
-    { "20 Mbit/s", 0, 20000 },      { "30 Mbit/s", 0, 30000 },
+    {"Standard (CRF 23)", 23, 0}, {"High (CRF 20)", 20, 0}, {"Maximum (CRF 17)", 17, 0}, {"2 Mbit/s", 0, 2000},
+    {"4 Mbit/s", 0, 4000},        {"6 Mbit/s", 0, 6000},    {"8 Mbit/s", 0, 8000},       {"10 Mbit/s", 0, 10000},
+    {"15 Mbit/s", 0, 15000},      {"20 Mbit/s", 0, 20000},  {"30 Mbit/s", 0, 30000},
 };
 
 const char *rec_extension(rec_codec_t codec)
 {
-    return codec == REC_H264 ? "mp4" : codec == REC_DV ? "mov" : codec == REC_LOSSLESS || codec == REC_UTVIDEO ? "mkv" : "mpg";
+    return codec == REC_H264                               ? "mp4"
+           : codec == REC_DV                               ? "mov"
+           : codec == REC_LOSSLESS || codec == REC_UTVIDEO ? "mkv"
+                                                           : "mpg";
 }
 
 recorder_t *rec_open(const char *path, const recorder_opts_t *opts, char *err, int errlen)
@@ -577,12 +562,9 @@ recorder_t *rec_open(const char *path, const recorder_opts_t *opts, char *err, i
         return NULL;
     }
     r->o = *opts;
-    if (!r->o.video_kbps)
-        r->o.video_kbps = 8000;
-    if (!r->o.audio_kbps)
-        r->o.audio_kbps = 224;
-    if (!r->o.audio_rate)
-        r->o.audio_rate = 48000;
+    if (!r->o.video_kbps) r->o.video_kbps = 8000;
+    if (!r->o.audio_kbps) r->o.audio_kbps = 224;
+    if (!r->o.audio_rate) r->o.audio_rate = 48000;
     r->frame_bytes = (size_t)r->o.width * r->o.height * 2;
     r->vfd = r->afd = NO_PIPE;
     char audio_in[128];
@@ -606,101 +588,213 @@ recorder_t *rec_open(const char *path, const recorder_opts_t *opts, char *err, i
     const char *argv[80];
     int n = 0;
 #define A(x) argv[n++] = (x)
-    A(ffmpeg); A("-hide_banner"); A("-loglevel"); A("error"); A("-nostdin"); A("-y");
+    A(ffmpeg);
+    A("-hide_banner");
+    A("-loglevel");
+    A("error");
+    A("-nostdin");
+    A("-y");
     /* Both inputs say exactly what they hold, so ffmpeg must not probe them: probing the raw audio reads
      * seconds of it before ffmpeg looks at the video, and meanwhile the video queue overflows, which froze
      * and then stuttered the first seconds of every recording. */
-    A("-thread_queue_size"); A("64"); A("-probesize"); A("32"); A("-analyzeduration"); A("0");
-    A("-f"); A("yuv4mpegpipe"); A("-i"); A("pipe:0");
-    A("-thread_queue_size"); A("1024"); A("-probesize"); A("32"); A("-analyzeduration"); A("0");
+    A("-thread_queue_size");
+    A("64");
+    A("-probesize");
+    A("32");
+    A("-analyzeduration");
+    A("0");
+    A("-f");
+    A("yuv4mpegpipe");
+    A("-i");
+    A("pipe:0");
+    A("-thread_queue_size");
+    A("1024");
+    A("-probesize");
+    A("32");
+    A("-analyzeduration");
+    A("0");
     /* samples are in the CPU's own byte order (PowerPC is big-endian) */
 #if defined(__BIG_ENDIAN__) || (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
-    A("-f"); A("s16be");
+    A("-f");
+    A("s16be");
 #else
-    A("-f"); A("s16le");
+    A("-f");
+    A("s16le");
 #endif
-    A("-ar"); A(rate); A("-ac"); A("2"); A("-i"); A(audio_in);
-    A("-map"); A("0:v"); A("-map"); A("1:a");
+    A("-ar");
+    A(rate);
+    A("-ac");
+    A("2");
+    A("-i");
+    A(audio_in);
+    A("-map");
+    A("0:v");
+    A("-map");
+    A("1:a");
     switch (r->o.codec) {
     case REC_H264:
         if (r->o.deinterlace) {
-            A("-vf"); A("yadif=mode=send_field:parity=tff,format=yuv420p"); A("-r"); A(fieldrate); /* 59.94/50 fps */
+            A("-vf");
+            A("yadif=mode=send_field:parity=tff,format=yuv420p");
+            A("-r");
+            A(fieldrate); /* 59.94/50 fps */
         } else {
             /* interlaced H.264 (MBAFF, top field first), as broadcast and camcorders do it */
-            A("-vf"); A("setfield=tff,scale=interl=1,format=yuv420p");
-            A("-flags"); A("+ilme+ildct");
+            A("-vf");
+            A("setfield=tff,scale=interl=1,format=yuv420p");
+            A("-flags");
+            A("+ilme+ildct");
         }
         /* SD video is cheap to encode, so spend the CPU on quality: veryfast looked blocky at a given bitrate.
          * DVC100_X264_PRESET overrides it for a slow machine (e.g. "veryfast"). */
         const char *preset = getenv("DVC100_X264_PRESET");
-        A("-c:v"); A("libx264"); A("-preset"); A(preset && *preset ? preset : "medium");
+        A("-c:v");
+        A("libx264");
+        A("-preset");
+        A(preset && *preset ? preset : "medium");
         if (r->o.h264_kbps > 0) {
             /* a target bitrate: average it, with a peak of twice that and a two-second buffer */
             snprintf(h264k, sizeof(h264k), "%dk", r->o.h264_kbps);
             snprintf(h264max, sizeof(h264max), "%dk", r->o.h264_kbps * 2);
             snprintf(h264buf, sizeof(h264buf), "%dk", r->o.h264_kbps * 2);
-            A("-b:v"); A(h264k); A("-maxrate"); A(h264max); A("-bufsize"); A(h264buf);
+            A("-b:v");
+            A(h264k);
+            A("-maxrate");
+            A(h264max);
+            A("-bufsize");
+            A(h264buf);
         } else {
-            A("-crf"); A(crf);
+            A("-crf");
+            A(crf);
         }
-        A("-g"); A(keyint); A("-aspect"); A(aspect);
-        A("-c:a"); A("aac"); A("-b:a"); A("192k");
+        A("-g");
+        A(keyint);
+        A("-aspect");
+        A(aspect);
+        A("-c:a");
+        A("aac");
+        A("-b:a");
+        A("192k");
         /* fragmented, so a recording cut short (crash, full disk, unplugged) still plays */
-        A("-movflags"); A("+frag_keyframe+empty_moov+default_base_moof");
-        A("-f"); A("mp4"); A(path);
+        A("-movflags");
+        A("+frag_keyframe+empty_moov+default_base_moof");
+        A("-f");
+        A("mp4");
+        A(path);
         break;
     case REC_LOSSLESS:
     case REC_UTVIDEO:
         /* FFV1 keeps the capture's 4:2:2 exactly. Interlaced it stays as it came (top field first);
          * deinterlaced (yadif at the field rate) it is no longer a copy of the tape, but still lossless. */
         if (r->o.deinterlace) {
-            A("-vf"); A("yadif=mode=send_field:parity=tff,format=yuv422p"); A("-r"); A(fieldrate);
+            A("-vf");
+            A("yadif=mode=send_field:parity=tff,format=yuv422p");
+            A("-r");
+            A(fieldrate);
         } else {
-            A("-vf"); A("setfield=tff,format=yuv422p");
-            A("-flags"); A("+ilme+ildct");
+            A("-vf");
+            A("setfield=tff,format=yuv422p");
+            A("-flags");
+            A("+ilme+ildct");
         }
         if (r->o.codec == REC_UTVIDEO) {
-            A("-c:v"); A("utvideo"); A("-pred"); A("median");
+            A("-c:v");
+            A("utvideo");
+            A("-pred");
+            A("median");
         } else {
-            A("-c:v"); A("ffv1"); A("-level"); A("3"); A("-coder"); A("1"); A("-context"); A("0");
-            A("-slices"); A("4"); A("-slicecrc"); A("1"); A("-g"); A("1");
+            A("-c:v");
+            A("ffv1");
+            A("-level");
+            A("3");
+            A("-coder");
+            A("1");
+            A("-context");
+            A("0");
+            A("-slices");
+            A("4");
+            A("-slicecrc");
+            A("1");
+            A("-g");
+            A("1");
         }
-        A("-aspect"); A(aspect);
-        A("-c:a"); A("pcm_s16le");
-        A("-f"); A("matroska"); A(path);
+        A("-aspect");
+        A(aspect);
+        A("-c:a");
+        A("pcm_s16le");
+        A("-f");
+        A("matroska");
+        A(path);
         break;
     case REC_DV:
         if (r->o.deinterlace) {
-            A("-vf"); A(r->o.pal ? "yadif=mode=send_frame:parity=tff,format=yuv420p"
-                                 : "yadif=mode=send_frame:parity=tff,format=yuv411p");
+            A("-vf");
+            A(r->o.pal ? "yadif=mode=send_frame:parity=tff,format=yuv420p"
+                       : "yadif=mode=send_frame:parity=tff,format=yuv411p");
         } else {
             /* DV is bottom field first: move the picture down a line rather than swap the fields */
-            A("-vf"); A(r->o.pal ? "setfield=tff,fieldorder=bff,scale=interl=1,format=yuv420p"
-                                 : "setfield=tff,fieldorder=bff,format=yuv411p");
-            A("-flags"); A("+ilme+ildct");
+            A("-vf");
+            A(r->o.pal ? "setfield=tff,fieldorder=bff,scale=interl=1,format=yuv420p"
+                       : "setfield=tff,fieldorder=bff,format=yuv411p");
+            A("-flags");
+            A("+ilme+ildct");
         }
-        A("-c:v"); A("dvvideo"); A("-aspect"); A(aspect);
-        A("-c:a"); A("pcm_s16be");
-        A("-f"); A("mov"); A(path);
+        A("-c:v");
+        A("dvvideo");
+        A("-aspect");
+        A(aspect);
+        A("-c:a");
+        A("pcm_s16be");
+        A("-f");
+        A("mov");
+        A(path);
         break;
     default:
         if (r->o.deinterlace) {
-            A("-vf"); A("yadif=mode=send_field:parity=tff,format=yuv420p"); A("-r"); A(fieldrate); /* 59.94/50 fps */
+            A("-vf");
+            A("yadif=mode=send_field:parity=tff,format=yuv420p");
+            A("-r");
+            A(fieldrate); /* 59.94/50 fps */
         } else {
             /* field-aware 4:2:2 -> 4:2:0 so chroma doesn't mix the two fields */
-            A("-vf"); A("setfield=tff,scale=interl=1,format=yuv420p");
-            A("-flags"); A("+ilme+ildct"); A("-alternate_scan"); A("1");
+            A("-vf");
+            A("setfield=tff,scale=interl=1,format=yuv420p");
+            A("-flags");
+            A("+ilme+ildct");
+            A("-alternate_scan");
+            A("1");
         }
-        A("-c:v"); A("mpeg2video"); A("-b:v"); A(vk); A("-maxrate"); A(maxk); A("-bufsize"); A("1835k");
-        A("-g"); A(gop); A("-aspect"); A(aspect);
+        A("-c:v");
+        A("mpeg2video");
+        A("-b:v");
+        A(vk);
+        A("-maxrate");
+        A(maxk);
+        A("-bufsize");
+        A("1835k");
+        A("-g");
+        A(gop);
+        A("-aspect");
+        A(aspect);
 #ifdef __ppc__
         /* a G4 cannot afford B-frames and the full motion search in real time */
-        A("-bf"); A("0"); A("-motion_est"); A("epzs"); A("-mbd"); A("simple");
+        A("-bf");
+        A("0");
+        A("-motion_est");
+        A("epzs");
+        A("-mbd");
+        A("simple");
 #else
-        A("-bf"); A("2");
+        A("-bf");
+        A("2");
 #endif
-        A("-c:a"); A("mp2"); A("-b:a"); A(ak);
-        A("-f"); A("dvd"); A(path);
+        A("-c:a");
+        A("mp2");
+        A("-b:a");
+        A(ak);
+        A("-f");
+        A("dvd");
+        A(path);
         break;
     }
     A(NULL);
@@ -710,8 +804,7 @@ recorder_t *rec_open(const char *path, const recorder_opts_t *opts, char *err, i
         close_pipe(&r->vfd);
         close_pipe(&r->afd);
 #ifdef _WIN32
-        if (r->apipe_event)
-            CloseHandle(r->apipe_event);
+        if (r->apipe_event) CloseHandle(r->apipe_event);
 #endif
         free(r);
         return NULL;
@@ -729,8 +822,7 @@ recorder_t *rec_open(const char *path, const recorder_opts_t *opts, char *err, i
     r->aring = malloc(ARING);
     int mem_ok = r->aring != NULL;
     for (int i = 0; i < VQUEUE; i++)
-        if (!r->vq[i])
-            mem_ok = 0;
+        if (!r->vq[i]) mem_ok = 0;
     if (!mem_ok) {
         for (int i = 0; i < VQUEUE; i++)
             free(r->vq[i]);
@@ -751,8 +843,7 @@ recorder_t *rec_open(const char *path, const recorder_opts_t *opts, char *err, i
 
 void rec_video(recorder_t *r, const uint8_t *yuyv)
 {
-    if (!r || !yuyv)
-        return;
+    if (!r || !yuyv) return;
     pthread_mutex_lock(&r->lock);
     if (!r->closing) {
         r->started = 1;
@@ -770,8 +861,7 @@ void rec_video(recorder_t *r, const uint8_t *yuyv)
 
 void rec_audio(recorder_t *r, const int16_t *samples, int frames)
 {
-    if (!r || !samples || frames <= 0)
-        return;
+    if (!r || !samples || frames <= 0) return;
     size_t bytes = (size_t)frames * 4;
     const uint8_t *p = (const uint8_t *)samples;
     pthread_mutex_lock(&r->lock);
@@ -788,8 +878,7 @@ void rec_audio(recorder_t *r, const int16_t *samples, int frames)
 
 double rec_seconds(recorder_t *r)
 {
-    if (!r)
-        return 0.0;
+    if (!r) return 0.0;
     pthread_mutex_lock(&r->lock);
     double s = (double)r->audio_in / r->o.audio_rate;
     pthread_mutex_unlock(&r->lock);
@@ -798,8 +887,7 @@ double rec_seconds(recorder_t *r)
 
 int rec_close(recorder_t *r)
 {
-    if (!r)
-        return -1;
+    if (!r) return -1;
     pthread_mutex_lock(&r->lock);
     r->closing = 1;
     pthread_cond_broadcast(&r->cond);

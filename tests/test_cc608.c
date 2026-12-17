@@ -11,8 +11,7 @@ static int nlog;
 static void on_log(const char *line, void *u)
 {
     (void)u;
-    if (nlog < 64)
-        snprintf(logbuf[nlog++], 256, "%s", line);
+    if (nlog < 64) snprintf(logbuf[nlog++], 256, "%s", line);
 }
 
 static uint8_t odd(uint8_t v)
@@ -32,7 +31,7 @@ static void make_line(uint8_t *y, int n, int start, float T, uint8_t b1, uint8_t
         float t = (float)i - t0;
         if (t >= 0 && t < 7 * T)
             v[i] = fmodf(t, T) < T / 2 ? (float)hi : (float)lo; /* 7 cycles, high first */
-        else if (t >= 7 * T + 2 * T) { /* start bit 1, then data */
+        else if (t >= 7 * T + 2 * T) {                          /* start bit 1, then data */
             int bit = (int)((t - 9 * T) / T);
             int val = bit == 0 ? 1 : bit <= 16 ? (((bit - 1) < 8 ? b1 >> (bit - 1) : b2 >> (bit - 9)) & 1) : 0;
             v[i] = (float)(val ? hi : lo);
@@ -49,9 +48,18 @@ static void make_line(uint8_t *y, int n, int start, float T, uint8_t b1, uint8_t
 }
 
 static int fails;
-#define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
+#define CHECK(c)                                                                                                       \
+    do {                                                                                                               \
+        if (!(c)) {                                                                                                    \
+            printf("FAIL line %d: %s\n", __LINE__, #c);                                                                \
+            fails++;                                                                                                   \
+        }                                                                                                              \
+    } while (0)
 
-static void pair(cc608_t *c, int field, uint8_t a, uint8_t b) { cc608_pair(c, field, odd(a), odd(b)); }
+static void pair(cc608_t *c, int field, uint8_t a, uint8_t b)
+{
+    cc608_pair(c, field, odd(a), odd(b));
+}
 static void text(cc608_t *c, int field, const char *s)
 {
     for (; s[0]; s += s[1] ? 2 : 1)
@@ -61,8 +69,11 @@ static void text(cc608_t *c, int field, const char *s)
 int main(void)
 {
     uint8_t y[720], out[2];
-    struct { int start; float T; int lo, hi; } cases[] = { { 18, 26.81f, 16, 120 }, { 30, 26.81f, 20, 110 },
-                                                           { 12, 26.9f, 16, 90 }, { 25, 26.7f, 40, 150 } };
+    struct {
+        int start;
+        float T;
+        int lo, hi;
+    } cases[] = {{18, 26.81f, 16, 120}, {30, 26.81f, 20, 110}, {12, 26.9f, 16, 90}, {25, 26.7f, 40, 150}};
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         for (int k = 0; k < 4; k++) {
             uint8_t b1 = odd((uint8_t)(0x20 + k * 17)), b2 = odd((uint8_t)(0x41 + i * 9));
@@ -95,30 +106,38 @@ int main(void)
 
     /* pop-on caption on CC1 */
     cc608_t *c = cc608_new(on_log, NULL);
-    pair(c, 0, 0x14, 0x20); pair(c, 0, 0x14, 0x20);        /* RCL, sent twice */
-    pair(c, 0, 0x14, 0x70); pair(c, 0, 0x14, 0x70);        /* PAC row 15, indent 0 */
+    pair(c, 0, 0x14, 0x20);
+    pair(c, 0, 0x14, 0x20); /* RCL, sent twice */
+    pair(c, 0, 0x14, 0x70);
+    pair(c, 0, 0x14, 0x70); /* PAC row 15, indent 0 */
     text(c, 0, "Hello, world");
-    pair(c, 0, 0x14, 0x2f); pair(c, 0, 0x14, 0x2f);        /* EOC */
+    pair(c, 0, 0x14, 0x2f);
+    pair(c, 0, 0x14, 0x2f); /* EOC */
     CHECK(nlog == 1 && !strcmp(logbuf[0], "[CC1] Hello, world"));
 
     /* roll-up on CC2: a line is logged on CR */
     nlog = 0;
-    pair(c, 0, 0x1c, 0x25); pair(c, 0, 0x1c, 0x25);        /* RU2 on CC2 */
+    pair(c, 0, 0x1c, 0x25);
+    pair(c, 0, 0x1c, 0x25); /* RU2 on CC2 */
     text(c, 0, "ab");
-    pair(c, 0, 0x1c, 0x2d); pair(c, 0, 0x1c, 0x2d);        /* CR */
+    pair(c, 0, 0x1c, 0x2d);
+    pair(c, 0, 0x1c, 0x2d); /* CR */
     CHECK(nlog == 1 && !strcmp(logbuf[0], "[CC2] ab"));
 
     /* special character */
     nlog = 0;
-    pair(c, 0, 0x14, 0x25); pair(c, 0, 0x14, 0x25);
-    pair(c, 0, 0x11, 0x37); text(c, 0, "x");
+    pair(c, 0, 0x14, 0x25);
+    pair(c, 0, 0x14, 0x25);
+    pair(c, 0, 0x11, 0x37);
+    text(c, 0, "x");
     pair(c, 0, 0x14, 0x2d);
-    CHECK(nlog == 1 && !strcmp(logbuf[0], "[CC1] \xe2\x99\xaa" "x"));
+    CHECK(nlog == 1 && !strcmp(logbuf[0], "[CC1] \xe2\x99\xaa"
+                                          "x"));
 
     /* XDS: network name "ABC" on field 2 with its checksum */
     nlog = 0;
     {
-        uint8_t d[] = { 0x05, 0x01, 'A', 'B', 'C', 0x00, 0x0f };
+        uint8_t d[] = {0x05, 0x01, 'A', 'B', 'C', 0x00, 0x0f};
         int sum = 0;
         for (unsigned i = 0; i < sizeof(d); i++)
             sum += d[i];
@@ -129,24 +148,32 @@ int main(void)
         pair(c, 1, 0x0f, ck);
         CHECK(nlog == 1 && !strcmp(logbuf[0], "XDS: Network: ABC"));
         /* the same again is not logged twice */
-        pair(c, 1, 0x05, 0x01); pair(c, 1, 'A', 'B'); pair(c, 1, 'C', 0x00); pair(c, 1, 0x0f, ck);
+        pair(c, 1, 0x05, 0x01);
+        pair(c, 1, 'A', 'B');
+        pair(c, 1, 'C', 0x00);
+        pair(c, 1, 0x0f, ck);
         CHECK(nlog == 1);
     }
     /* a character that fails its parity shows as a solid block, a command that does is dropped */
     nlog = 0;
-    pair(c, 0, 0x14, 0x25); pair(c, 0, 0x14, 0x25);
+    pair(c, 0, 0x14, 0x25);
+    pair(c, 0, 0x14, 0x25);
     cc608_pair(c, 0, odd('a'), (uint8_t)(odd('b') ^ 0x80)); /* b has bad parity */
     pair(c, 0, 0x14, 0x2d);
     CHECK(nlog == 1 && !strcmp(logbuf[0], "[CC1] a\xe2\x96\x88"));
 
-    /* XDS helper: a packet of class/type with data, with its checksum */
-    #define XDS(cls, type, ...) do { \
-        uint8_t d_[] = { (uint8_t)(cls), (uint8_t)(type), __VA_ARGS__, 0x00, 0x0f }; \
-        int n_ = (int)sizeof(d_), sum_ = 0; \
-        for (int i_ = 0; i_ < n_; i_++) sum_ += d_[i_]; \
-        uint8_t ck_ = (uint8_t)((128 - (sum_ & 0x7f)) & 0x7f); \
-        for (int i_ = 0; i_ + 1 < n_ - 1; i_ += 2) pair(c, 1, d_[i_], d_[i_ + 1]); \
-        pair(c, 1, 0x0f, ck_); } while (0)
+/* XDS helper: a packet of class/type with data, with its checksum */
+#define XDS(cls, type, ...)                                                                                            \
+    do {                                                                                                               \
+        uint8_t d_[] = {(uint8_t)(cls), (uint8_t)(type), __VA_ARGS__, 0x00, 0x0f};                                     \
+        int n_ = (int)sizeof(d_), sum_ = 0;                                                                            \
+        for (int i_ = 0; i_ < n_; i_++)                                                                                \
+            sum_ += d_[i_];                                                                                            \
+        uint8_t ck_ = (uint8_t)((128 - (sum_ & 0x7f)) & 0x7f);                                                         \
+        for (int i_ = 0; i_ + 1 < n_ - 1; i_ += 2)                                                                     \
+            pair(c, 1, d_[i_], d_[i_ + 1]);                                                                            \
+        pair(c, 1, 0x0f, ck_);                                                                                         \
+    } while (0)
 
     /* TV-14 with violence and language: char 1 = 0x48 (a0 = 1), char 2 = 0x40|V|L|g=5 */
     nlog = 0;
@@ -175,10 +202,8 @@ int main(void)
 
     /* long XDS program type packet (0x04) must not overflow */
     nlog = 0;
-    XDS(0x01, 0x04,
-        0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28,
-        0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28,
-        0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28);
+    XDS(0x01, 0x04, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28,
+        0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28);
     CHECK(nlog == 1 && strncmp(logbuf[0], "XDS: Program type: ", 19) == 0);
 
     /* tab offset past column 32 followed by backspace must stay in bounds */

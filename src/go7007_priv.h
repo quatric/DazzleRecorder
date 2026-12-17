@@ -21,21 +21,21 @@ typedef uint16_t __le16; /* little-endian hosts only: x86 and arm64 */
 
 #define __le16_to_cpu(x) (x)
 #define __cpu_to_le16(x) (x)
-#define cpu_to_le16(x) (x)
-#define le16_to_cpu(x) (x)
+#define cpu_to_le16(x)   (x)
+#define le16_to_cpu(x)   (x)
 #define kcalloc(n, s, f) calloc(n, s)
-#define kzalloc(n, f) calloc(1, n)
-#define kfree(p) free(p)
-#define cpu_to_le16p(p) (*(p))
+#define kzalloc(n, f)    calloc(1, n)
+#define kfree(p)         free(p)
+#define cpu_to_le16p(p)  (*(p))
 #ifndef ENOMEM
 #include <errno.h>
 #endif
 #define GFP_KERNEL 0
 #define noinline_for_stack
 #define dev_err(dev, ...) fprintf(stderr, __VA_ARGS__)
-#define GENMASK(h, l) (((~0u) << (l)) & (~0u >> (31 - (h))))
+#define GENMASK(h, l)     (((~0u) << (l)) & (~0u >> (31 - (h))))
 /* fls(): position of the highest set bit, 1-based, 0 for 0 (libc has it on macOS only) */
-#define fls go7007_fls
+#define fls               go7007_fls
 static inline int go7007_fls(unsigned x)
 {
     int n = 0;
@@ -51,26 +51,26 @@ static inline int go7007_fls(unsigned x)
 #define max(a, b) ((a) > (b) ? (a) : (b))
 #endif
 
-#define V4L2_PIX_FMT_MJPEG 1
-#define V4L2_PIX_FMT_MPEG1 2
-#define V4L2_PIX_FMT_MPEG2 3
-#define V4L2_PIX_FMT_MPEG4 4
-#define V4L2_PIX_FMT_H263 5
+#define V4L2_PIX_FMT_MJPEG         1
+#define V4L2_PIX_FMT_MPEG1         2
+#define V4L2_PIX_FMT_MPEG2         3
+#define V4L2_PIX_FMT_MPEG4         4
+#define V4L2_PIX_FMT_H263          5
 
-#define GO7007_BOARD_HAS_AUDIO (1 << 0)
+#define GO7007_BOARD_HAS_AUDIO     (1 << 0)
 #define GO7007_SENSOR_VALID_ENABLE (1 << 5)
-#define GO7007_SENSOR_656 (1 << 6)
-#define GO7007_SENSOR_CONFIG_MASK 0x7f
-#define GO7007_SENSOR_TV (1 << 7)
-#define GO7007_SENSOR_VBI (1 << 8)
-#define GO7007_AUDIO_I2S_MODE_1 (1)
-#define GO7007_AUDIO_WORD_16 (16 << 4)
-#define GO7007_AUDIO_ONE_CHANNEL (1 << 11)
-#define GO7007_AUDIO_I2S_MASTER (1 << 16)
-#define GO7007_AUDIO_OKI_MODE (1 << 17)
-#define GO7007_RATIO_1_1 0
-#define GO7007_RATIO_4_3 1
-#define GO7007_RATIO_16_9 2
+#define GO7007_SENSOR_656          (1 << 6)
+#define GO7007_SENSOR_CONFIG_MASK  0x7f
+#define GO7007_SENSOR_TV           (1 << 7)
+#define GO7007_SENSOR_VBI          (1 << 8)
+#define GO7007_AUDIO_I2S_MODE_1    (1)
+#define GO7007_AUDIO_WORD_16       (16 << 4)
+#define GO7007_AUDIO_ONE_CHANNEL   (1 << 11)
+#define GO7007_AUDIO_I2S_MASTER    (1 << 16)
+#define GO7007_AUDIO_OKI_MODE      (1 << 17)
+#define GO7007_RATIO_1_1           0
+#define GO7007_RATIO_4_3           1
+#define GO7007_RATIO_16_9          2
 
 struct go7007_board_info {
     unsigned int flags, sensor_flags, audio_flags;
