@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define NUM_BUFS 16 /* 20 ms each: a late callback must not lose input */
+#define NUM_BUFS 16    /* 20 ms each: a late callback must not lose input */
 #define OUT_RATE 48000 /* the app's audio clock; other input rates are resampled to it */
 
 struct sa_input {
@@ -52,12 +52,10 @@ static int resample(sa_input_t *c, const int16_t *in, int n, int16_t *out)
 static int cfstr_matches(CFStringRef s, int pass, const char *vidpid, const char *product)
 {
     char buf[256];
-    if (!s || !CFStringGetCString(s, buf, sizeof(buf), kCFStringEncodingUTF8))
-        return 0;
+    if (!s || !CFStringGetCString(s, buf, sizeof(buf), kCFStringEncodingUTF8)) return 0;
     if (pass == 0) {
         for (char *p = buf; *p; p++)
-            if (*p >= 'a' && *p <= 'z')
-                *p = (char)(*p - 'a' + 'A');
+            if (*p >= 'a' && *p <= 'z') *p = (char)(*p - 'a' + 'A');
         return strstr(buf, vidpid) != NULL;
     }
     return sa_name_matches(buf, product);
@@ -65,21 +63,19 @@ static int cfstr_matches(CFStringRef s, int pass, const char *vidpid, const char
 
 static CFStringRef dev_string(AudioObjectID id, AudioObjectPropertySelector sel)
 {
-    AudioObjectPropertyAddress a = { sel, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+    AudioObjectPropertyAddress a = {sel, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
     CFStringRef s = NULL;
     UInt32 sz = sizeof(s);
-    if (AudioObjectGetPropertyData(id, &a, 0, NULL, &sz, &s))
-        return NULL;
+    if (AudioObjectGetPropertyData(id, &a, 0, NULL, &sz, &s)) return NULL;
     return s;
 }
 
 static int input_channels(AudioObjectID id)
 {
-    AudioObjectPropertyAddress a = { kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeInput,
-                                     kAudioObjectPropertyElementMain };
+    AudioObjectPropertyAddress a = {kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeInput,
+                                    kAudioObjectPropertyElementMain};
     UInt32 sz = 0;
-    if (AudioObjectGetPropertyDataSize(id, &a, 0, NULL, &sz) || !sz)
-        return 0;
+    if (AudioObjectGetPropertyDataSize(id, &a, 0, NULL, &sz) || !sz) return 0;
     AudioBufferList *bl = malloc(sz);
     int n = 0;
     if (bl && !AudioObjectGetPropertyData(id, &a, 0, NULL, &sz, bl))
@@ -93,11 +89,10 @@ static int input_channels(AudioObjectID id)
  * then fall back to the product name. */
 static AudioObjectID find_device(uint16_t vid, uint16_t pid, const char *product)
 {
-    AudioObjectPropertyAddress a = { kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal,
-                                     kAudioObjectPropertyElementMain };
+    AudioObjectPropertyAddress a = {kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal,
+                                    kAudioObjectPropertyElementMain};
     UInt32 sz = 0;
-    if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &a, 0, NULL, &sz))
-        return kAudioObjectUnknown;
+    if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &a, 0, NULL, &sz)) return kAudioObjectUnknown;
     AudioObjectID *ids = malloc(sz);
     if (!ids || AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, NULL, &sz, ids)) {
         free(ids);
@@ -109,12 +104,10 @@ static AudioObjectID find_device(uint16_t vid, uint16_t pid, const char *product
     const char *env = getenv("DVC100_AUDIO_DEVICE");
     for (int pass = env && *env ? 1 : 0; pass < 2 && found == kAudioObjectUnknown; pass++) {
         for (UInt32 i = 0; i < sz / sizeof(*ids); i++) {
-            if (input_channels(ids[i]) == 0)
-                continue;
+            if (input_channels(ids[i]) == 0) continue;
             CFStringRef s = dev_string(ids[i], pass ? kAudioObjectPropertyName : kAudioDevicePropertyModelUID);
             int hit = cfstr_matches(s, pass, vidpid, product);
-            if (s)
-                CFRelease(s);
+            if (s) CFRelease(s);
             if (hit) {
                 found = ids[i];
                 break;
@@ -129,11 +122,10 @@ static AudioObjectID find_device(uint16_t vid, uint16_t pid, const char *product
  * source (selected here), then the default input unless that is the capture box. */
 static AudioObjectID find_line_in(void)
 {
-    AudioObjectPropertyAddress a = { kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal,
-                                     kAudioObjectPropertyElementMain };
+    AudioObjectPropertyAddress a = {kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal,
+                                    kAudioObjectPropertyElementMain};
     UInt32 sz = 0;
-    if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &a, 0, NULL, &sz))
-        return kAudioObjectUnknown;
+    if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &a, 0, NULL, &sz)) return kAudioObjectUnknown;
     AudioObjectID *ids = malloc(sz);
     if (!ids || AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, NULL, &sz, ids)) {
         free(ids);
@@ -142,8 +134,7 @@ static AudioObjectID find_line_in(void)
     UInt32 n = sz / sizeof(*ids);
     AudioObjectID found = kAudioObjectUnknown, fallback = kAudioObjectUnknown;
     for (UInt32 i = 0; i < n && found == kAudioObjectUnknown; i++) {
-        if (input_channels(ids[i]) == 0)
-            continue;
+        if (input_channels(ids[i]) == 0) continue;
         CFStringRef s = dev_string(ids[i], kAudioObjectPropertyName);
         char name[256] = "";
         if (s) {
@@ -154,20 +145,19 @@ static AudioObjectID find_line_in(void)
             found = ids[i];
             break;
         }
-        if (sa_box_name(name))
-            continue; /* the capture box */
+        if (sa_box_name(name)) continue; /* the capture box */
         /* a built-in style input that offers a "Line In" data source */
-        AudioObjectPropertyAddress ds = { kAudioDevicePropertyDataSources, kAudioObjectPropertyScopeInput,
-                                          kAudioObjectPropertyElementMain };
+        AudioObjectPropertyAddress ds = {kAudioDevicePropertyDataSources, kAudioObjectPropertyScopeInput,
+                                         kAudioObjectPropertyElementMain};
         UInt32 dsz = 0;
         if (!AudioObjectGetPropertyDataSize(ids[i], &ds, 0, NULL, &dsz) && dsz) {
             UInt32 *srcs = malloc(dsz);
             if (srcs && !AudioObjectGetPropertyData(ids[i], &ds, 0, NULL, &dsz, srcs)) {
                 for (UInt32 k = 0; k < dsz / sizeof(UInt32); k++) {
                     if (srcs[k] == 'line') {
-                        AudioObjectPropertyAddress cur = { kAudioDevicePropertyDataSource,
-                                                           kAudioObjectPropertyScopeInput,
-                                                           kAudioObjectPropertyElementMain };
+                        AudioObjectPropertyAddress cur = {kAudioDevicePropertyDataSource,
+                                                          kAudioObjectPropertyScopeInput,
+                                                          kAudioObjectPropertyElementMain};
                         UInt32 v = srcs[k];
                         AudioObjectSetPropertyData(ids[i], &cur, 0, NULL, sizeof(v), &v);
                         found = ids[i];
@@ -177,14 +167,12 @@ static AudioObjectID find_line_in(void)
             }
             free(srcs);
         }
-        if (fallback == kAudioObjectUnknown)
-            fallback = ids[i];
+        if (fallback == kAudioObjectUnknown) fallback = ids[i];
     }
     free(ids);
-    if (found != kAudioObjectUnknown)
-        return found;
-    AudioObjectPropertyAddress d = { kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal,
-                                     kAudioObjectPropertyElementMain };
+    if (found != kAudioObjectUnknown) return found;
+    AudioObjectPropertyAddress d = {kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal,
+                                    kAudioObjectPropertyElementMain};
     AudioObjectID def = kAudioObjectUnknown;
     UInt32 dsz = sizeof(def);
     if (!AudioObjectGetPropertyData(kAudioObjectSystemObject, &d, 0, NULL, &dsz, &def) && def != kAudioObjectUnknown &&
@@ -195,32 +183,32 @@ static AudioObjectID find_line_in(void)
             CFStringGetCString(s, name, sizeof(name), kCFStringEncodingUTF8);
             CFRelease(s);
         }
-        if (!sa_box_name(name))
-            return def;
+        if (!sa_box_name(name)) return def;
     }
     return fallback;
 }
 
-static void input_cb(void *user, AudioQueueRef q, AudioQueueBufferRef b, const AudioTimeStamp *ts,
-                     UInt32 npackets, const AudioStreamPacketDescription *desc)
+static void input_cb(void *user, AudioQueueRef q, AudioQueueBufferRef b, const AudioTimeStamp *ts, UInt32 npackets,
+                     const AudioStreamPacketDescription *desc)
 {
     (void)ts, (void)npackets, (void)desc;
     sa_input_t *c = user;
     int n = (int)(b->mAudioDataByteSize / 4);
     if (n && c->step) {
         int o = resample(c, (const int16_t *)b->mAudioData, n, c->rs);
-        if (o)
-            c->cb(c->rs, o, c->user);
+        if (o) c->cb(c->rs, o, c->user);
     } else if (n) {
         c->cb((const int16_t *)b->mAudioData, n, c->user);
     }
     AudioQueueEnqueueBuffer(q, b, 0, NULL);
 }
 
-const char *sa_backend_name(void) { return "Core Audio"; }
+const char *sa_backend_name(void)
+{
+    return "Core Audio";
+}
 
-sa_input_t *sa_input_start(uint16_t vid, uint16_t pid, const char *product, sa_input_cb cb, void *user,
-                           int *rate)
+sa_input_t *sa_input_start(uint16_t vid, uint16_t pid, const char *product, sa_input_cb cb, void *user, int *rate)
 {
     sa_set_error(NULL);
     int line = sa_line_in();
@@ -232,14 +220,13 @@ sa_input_t *sa_input_start(uint16_t vid, uint16_t pid, const char *product, sa_i
     }
 
     Float64 sr = 48000;
-    AudioObjectPropertyAddress a = { kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal,
-                                     kAudioObjectPropertyElementMain };
+    AudioObjectPropertyAddress a = {kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal,
+                                    kAudioObjectPropertyElementMain};
     UInt32 sz = sizeof(sr);
     AudioObjectGetPropertyData(id, &a, 0, NULL, &sz, &sr);
 
     sa_input_t *c = calloc(1, sizeof(*c));
-    if (!c)
-        return NULL;
+    if (!c) return NULL;
     c->cb = cb;
     c->user = user;
     if (sr > 1000 && (sr < OUT_RATE - 1 || sr > OUT_RATE + 1)) {
@@ -267,10 +254,8 @@ sa_input_t *sa_input_start(uint16_t vid, uint16_t pid, const char *product, sa_i
         AudioQueueSetProperty(c->q, kAudioQueueProperty_CurrentDevice, &uid, sizeof(uid))) {
         sa_set_error("macOS would not open the Dazzle's sound input (allow DazzleRecorder under System Settings "
                      "> Privacy & Security > Microphone)");
-        if (uid)
-            CFRelease(uid);
-        if (c->q)
-            AudioQueueDispose(c->q, true);
+        if (uid) CFRelease(uid);
+        if (c->q) AudioQueueDispose(c->q, true);
         free(c->rs);
         free(c);
         return NULL;
@@ -281,8 +266,7 @@ sa_input_t *sa_input_start(uint16_t vid, uint16_t pid, const char *product, sa_i
     UInt32 bytes = (UInt32)(sr / 50) * 4;
     for (int i = 0; i < NUM_BUFS; i++) {
         AudioQueueBufferRef b;
-        if (AudioQueueAllocateBuffer(c->q, bytes, &b) == 0)
-            AudioQueueEnqueueBuffer(c->q, b, 0, NULL);
+        if (AudioQueueAllocateBuffer(c->q, bytes, &b) == 0) AudioQueueEnqueueBuffer(c->q, b, 0, NULL);
     }
     if (AudioQueueStart(c->q, NULL)) {
         sa_set_error("macOS would not start the Dazzle's sound input (allow DazzleRecorder under System Settings "
@@ -292,15 +276,13 @@ sa_input_t *sa_input_start(uint16_t vid, uint16_t pid, const char *product, sa_i
         free(c);
         return NULL;
     }
-    if (rate)
-        *rate = c->step ? OUT_RATE : (int)sr;
+    if (rate) *rate = c->step ? OUT_RATE : (int)sr;
     return c;
 }
 
 void sa_input_stop(sa_input_t *c)
 {
-    if (!c)
-        return;
+    if (!c) return;
     AudioQueueStop(c->q, true);
     AudioQueueDispose(c->q, true);
     free(c->rs);

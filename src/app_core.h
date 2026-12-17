@@ -42,12 +42,12 @@ void app_set_show_line21(app_t *a, int on);
 void app_set_captions(app_t *a, int on);
 int app_captions(app_t *a);
 int app_caption_read(app_t *a, uint64_t *cursor, char *line, int len);
-void app_set_widescreen(app_t *a, int on);  /* 16:9 instead of 4:3 for recordings and snapshots */
-void app_set_volume(app_t *a, int pct);     /* monitor volume 0..100, saved; the recording is unaffected */
+void app_set_widescreen(app_t *a, int on); /* 16:9 instead of 4:3 for recordings and snapshots */
+void app_set_volume(app_t *a, int pct);    /* monitor volume 0..100, saved; the recording is unaffected */
 int app_volume(app_t *a);
-void app_set_monitor(app_t *a, int on);     /* play the input through the speakers */
+void app_set_monitor(app_t *a, int on);           /* play the input through the speakers */
 void app_set_audio_source(app_t *a, int line_in); /* 0 = the capture box, 1 = the computer's Line In */
-const char *app_audio_problem(app_t *a);    /* NULL when audio works */
+const char *app_audio_problem(app_t *a);          /* NULL when audio works */
 
 /* Copies the latest preview frame as 32-bit pixels 0x00RRGGBB (BGRX bytes on
  * little-endian, which is both a Windows DIB and CAIRO_FORMAT_RGB24) into
@@ -63,14 +63,15 @@ void app_peaks(app_t *a, double db[2]);
 /* quality: 0 = 6, 1 = 8, 2 = 9.5 Mbit/s MPEG-2 (.mpg, the default); 3, 4, 5 = H.264 (x264, .mp4) at
  * CRF 23, 20, 17; 6..13 = H.264 at 2, 4, 6, 8, 10, 15, 20, 30 Mbit/s; 14 = lossless FFV1 (.mkv).
  * path receives the file name. */
-#define APP_QUALITIES 17 /* 16 = lossless Ut Video (.mkv), 15 = H.264 at the setting "custom_kbps" (kbit/s average, default 5000) */
+#define APP_QUALITIES                                                                                                  \
+    17 /* 16 = lossless Ut Video (.mkv), 15 = H.264 at the setting "custom_kbps" (kbit/s average, default 5000) */
 extern const char *const app_quality_names[APP_QUALITIES];
-int app_record_start(app_t *a, const char *folder, int quality, int deinterlace, char *path, int pathlen,
-                     char *err, int errlen);
+int app_record_start(app_t *a, const char *folder, int quality, int deinterlace, char *path, int pathlen, char *err,
+                     int errlen);
 /* codec: a rec_codec_t (recorder.h); level is 0..2 (Standard/High/Maximum) for MPEG-2 and 0..REC_H264_LEVELS-1
  * (rec_h264_levels) for H.264; lossless has one. */
-int app_record_start_codec(app_t *a, const char *folder, int codec, int level, int deinterlace, char *path,
-                           int pathlen, char *err, int errlen);
+int app_record_start_codec(app_t *a, const char *folder, int codec, int level, int deinterlace, char *path, int pathlen,
+                           char *err, int errlen);
 /* Stops in the background; done(user, ok, path) runs on a worker thread. */
 typedef void (*app_done_cb)(void *user, int ok, const char *path);
 void app_record_stop(app_t *a, app_done_cb done, void *user);

@@ -31,8 +31,7 @@ static struct {
 static void alsa_dlopen(void)
 {
     void *h = dlopen("libasound.so.2", RTLD_NOW | RTLD_LOCAL);
-    if (!h)
-        return;
+    if (!h) return;
     *(void **)&A.open = dlsym(h, "snd_pcm_open");
     *(void **)&A.set_params = dlsym(h, "snd_pcm_set_params");
     *(void **)&A.readi = dlsym(h, "snd_pcm_readi");
@@ -49,13 +48,15 @@ static int alsa_load(void)
     return A.loaded;
 }
 
-const char *sa_backend_name(void) { return "ALSA"; }
+const char *sa_backend_name(void)
+{
+    return "ALSA";
+}
 
 static int read_line(const char *path, char *buf, size_t len)
 {
     FILE *f = fopen(path, "r");
-    if (!f)
-        return -1;
+    if (!f) return -1;
     int ok = fgets(buf, (int)len, f) != NULL;
     fclose(f);
     return ok ? 0 : -1;
@@ -70,20 +71,16 @@ static int find_card(uint16_t vid, uint16_t pid, const char *product)
     if (!(env && *env)) {
         for (int n = 0; n < 32; n++) {
             snprintf(path, sizeof(path), "/proc/asound/card%d/usbid", n);
-            if (read_line(path, buf, sizeof(buf)) == 0 && !strncmp(buf, want, 9))
-                return n;
+            if (read_line(path, buf, sizeof(buf)) == 0 && !strncmp(buf, want, 9)) return n;
         }
     }
     FILE *f = fopen("/proc/asound/cards", "r");
-    if (!f)
-        return -1;
+    if (!f) return -1;
     int card = -1, cur = -1;
     while (card < 0 && fgets(buf, sizeof(buf), f)) {
         int n;
-        if (sscanf(buf, " %d [", &n) == 1)
-            cur = n; /* " N [id   ]: driver - name", then an indented long name line */
-        if (cur >= 0 && sa_name_matches(buf, product))
-            card = cur;
+        if (sscanf(buf, " %d [", &n) == 1) cur = n; /* " N [id   ]: driver - name", then an indented long name line */
+        if (cur >= 0 && sa_name_matches(buf, product)) card = cur;
     }
     fclose(f);
     return card;
@@ -104,33 +101,27 @@ static void *capture_thread(void *arg)
     while (!__atomic_load_n(&in->quit, __ATOMIC_ACQUIRE)) {
         long n = A.readi(in->pcm, buf, 480);
         if (n < 0) {
-            if (A.recover(in->pcm, (int)n, 1) < 0)
-                break;
+            if (A.recover(in->pcm, (int)n, 1) < 0) break;
             continue;
         }
-        if (n > 0)
-            in->cb(buf, (int)n, in->user);
+        if (n > 0) in->cb(buf, (int)n, in->user);
     }
     return NULL;
 }
 
-sa_input_t *sa_input_start(uint16_t vid, uint16_t pid, const char *product, sa_input_cb cb, void *user,
-                           int *rate)
+sa_input_t *sa_input_start(uint16_t vid, uint16_t pid, const char *product, sa_input_cb cb, void *user, int *rate)
 {
-    if (!alsa_load())
-        return NULL;
+    if (!alsa_load()) return NULL;
     char name[32];
     if (sa_line_in()) {
         snprintf(name, sizeof(name), "default"); /* the sound server's chosen input, not the box */
     } else {
         int card = find_card(vid, pid, product);
-        if (card < 0)
-            return NULL;
+        if (card < 0) return NULL;
         snprintf(name, sizeof(name), "plughw:%d,0", card);
     }
     sa_input_t *in = calloc(1, sizeof(*in));
-    if (!in)
-        return NULL;
+    if (!in) return NULL;
     if (A.open(&in->pcm, name, PCM_CAPTURE, 0) < 0) {
         free(in);
         return NULL;
@@ -147,15 +138,13 @@ sa_input_t *sa_input_start(uint16_t vid, uint16_t pid, const char *product, sa_i
         free(in);
         return NULL;
     }
-    if (rate)
-        *rate = 48000;
+    if (rate) *rate = 48000;
     return in;
 }
 
 void sa_input_stop(sa_input_t *in)
 {
-    if (!in)
-        return;
+    if (!in) return;
     __atomic_store_n(&in->quit, 1, __ATOMIC_RELEASE);
     pthread_join(in->thread, NULL);
     A.close(in->pcm);
@@ -177,19 +166,16 @@ static void *playback_thread(void *arg)
     while (!__atomic_load_n(&out->quit, __ATOMIC_ACQUIRE)) {
         out->cb(buf, 480, out->user);
         long n = A.writei(out->pcm, buf, 480);
-        if (n < 0 && A.recover(out->pcm, (int)n, 1) < 0)
-            break;
+        if (n < 0 && A.recover(out->pcm, (int)n, 1) < 0) break;
     }
     return NULL;
 }
 
 sa_output_t *sa_output_start(int rate, sa_output_cb cb, void *user)
 {
-    if (!alsa_load())
-        return NULL;
+    if (!alsa_load()) return NULL;
     sa_output_t *out = calloc(1, sizeof(*out));
-    if (!out)
-        return NULL;
+    if (!out) return NULL;
     if (A.open(&out->pcm, "default", PCM_PLAYBACK, 0) < 0) {
         free(out);
         return NULL;
@@ -205,8 +191,7 @@ sa_output_t *sa_output_start(int rate, sa_output_cb cb, void *user)
 
 void sa_output_stop(sa_output_t *out)
 {
-    if (!out)
-        return;
+    if (!out) return;
     __atomic_store_n(&out->quit, 1, __ATOMIC_RELEASE);
     pthread_join(out->thread, NULL);
     A.close(out->pcm);

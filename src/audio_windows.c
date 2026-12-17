@@ -24,25 +24,26 @@
 #endif
 
 /* defined here so no uuid/ksuser import library is needed */
-static const GUID k_CLSID_MMDeviceEnumerator = { 0xbcde0395, 0xe52f, 0x467c,
-                                                 { 0x8e, 0x3d, 0xc4, 0x57, 0x92, 0x91, 0x69, 0x2e } };
-static const GUID k_IID_IMMDeviceEnumerator = { 0xa95664d2, 0x9614, 0x4f35,
-                                                { 0xa7, 0x46, 0xde, 0x8d, 0xb6, 0x36, 0x17, 0xe6 } };
-static const GUID k_IID_IAudioClient = { 0x1cb9ad4c, 0xdbfa, 0x4c32, { 0xb1, 0x78, 0xc2, 0xf5, 0x68, 0xa7, 0x03, 0xb2 } };
-static const GUID k_IID_IAudioCaptureClient = { 0xc8adbd64, 0xe71e, 0x48a0,
-                                                { 0xa4, 0xde, 0x18, 0x5c, 0x39, 0x5c, 0xd3, 0x17 } };
+static const GUID k_CLSID_MMDeviceEnumerator = {
+    0xbcde0395, 0xe52f, 0x467c, {0x8e, 0x3d, 0xc4, 0x57, 0x92, 0x91, 0x69, 0x2e}};
+static const GUID k_IID_IMMDeviceEnumerator = {
+    0xa95664d2, 0x9614, 0x4f35, {0xa7, 0x46, 0xde, 0x8d, 0xb6, 0x36, 0x17, 0xe6}};
+static const GUID k_IID_IAudioClient = {0x1cb9ad4c, 0xdbfa, 0x4c32, {0xb1, 0x78, 0xc2, 0xf5, 0x68, 0xa7, 0x03, 0xb2}};
+static const GUID k_IID_IAudioCaptureClient = {
+    0xc8adbd64, 0xe71e, 0x48a0, {0xa4, 0xde, 0x18, 0x5c, 0x39, 0x5c, 0xd3, 0x17}};
 static const PROPERTYKEY k_PKEY_Device_FriendlyName = {
-    { 0xa45c254e, 0xdf1c, 0x4efd, { 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0 } }, 14
-};
+    {0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};
 
 static int g_waveio; /* 1 once capture fell back to waveIn (Windows XP) */
-const char *sa_backend_name(void) { return g_waveio ? "waveIn" : "WASAPI"; }
+const char *sa_backend_name(void)
+{
+    return g_waveio ? "waveIn" : "WASAPI";
+}
 
 static void to_utf8(const wchar_t *w, char *out, int len)
 {
     out[0] = 0;
-    if (w)
-        WideCharToMultiByte(CP_UTF8, 0, w, -1, out, len, NULL, NULL);
+    if (w) WideCharToMultiByte(CP_UTF8, 0, w, -1, out, len, NULL, NULL);
 }
 
 static int upper_contains(const char *hay, const char *needle)
@@ -61,8 +62,7 @@ static int endpoint_matches(IMMDevice *dev, int pass, const char *vidpid, const 
 {
     IPropertyStore *ps = NULL;
     int hit = 0;
-    if (FAILED(IMMDevice_OpenPropertyStore(dev, STGM_READ, &ps)))
-        return 0;
+    if (FAILED(IMMDevice_OpenPropertyStore(dev, STGM_READ, &ps))) return 0;
     char buf[512];
     if (pass == 0) {
         DWORD n = 0;
@@ -70,8 +70,7 @@ static int endpoint_matches(IMMDevice *dev, int pass, const char *vidpid, const 
         for (DWORD i = 0; i < n && !hit; i++) {
             PROPERTYKEY key;
             PROPVARIANT pv;
-            if (FAILED(IPropertyStore_GetAt(ps, i, &key)))
-                continue;
+            if (FAILED(IPropertyStore_GetAt(ps, i, &key))) continue;
             PropVariantInit(&pv);
             if (SUCCEEDED(IPropertyStore_GetValue(ps, &key, &pv)) && pv.vt == VT_LPWSTR) {
                 to_utf8(pv.pwszVal, buf, sizeof(buf));
@@ -96,8 +95,7 @@ static IMMDevice *find_endpoint(IMMDeviceEnumerator *en, uint16_t vid, uint16_t 
 {
     IMMDeviceCollection *coll = NULL;
     IMMDevice *found = NULL;
-    if (FAILED(IMMDeviceEnumerator_EnumAudioEndpoints(en, eCapture, DEVICE_STATE_ACTIVE, &coll)))
-        return NULL;
+    if (FAILED(IMMDeviceEnumerator_EnumAudioEndpoints(en, eCapture, DEVICE_STATE_ACTIVE, &coll))) return NULL;
     UINT count = 0;
     IMMDeviceCollection_GetCount(coll, &count);
     char vidpid[32];
@@ -106,8 +104,7 @@ static IMMDevice *find_endpoint(IMMDeviceEnumerator *en, uint16_t vid, uint16_t 
     for (int pass = env && *env ? 1 : 0; pass < 2 && !found; pass++) {
         for (UINT i = 0; i < count && !found; i++) {
             IMMDevice *dev = NULL;
-            if (FAILED(IMMDeviceCollection_Item(coll, i, &dev)))
-                continue;
+            if (FAILED(IMMDeviceCollection_Item(coll, i, &dev))) continue;
             if (endpoint_matches(dev, pass, vidpid, product))
                 found = dev;
             else
@@ -129,8 +126,7 @@ static IMMDevice *find_line_endpoint(IMMDeviceEnumerator *en)
         for (UINT i = 0; i < count && !found; i++) {
             IMMDevice *dev = NULL;
             IPropertyStore *ps = NULL;
-            if (FAILED(IMMDeviceCollection_Item(coll, i, &dev)))
-                continue;
+            if (FAILED(IMMDeviceCollection_Item(coll, i, &dev))) continue;
             int hit = 0;
             if (SUCCEEDED(IMMDevice_OpenPropertyStore(dev, STGM_READ, &ps))) {
                 PROPVARIANT pv;
@@ -150,8 +146,7 @@ static IMMDevice *find_line_endpoint(IMMDeviceEnumerator *en)
         }
         IMMDeviceCollection_Release(coll);
     }
-    if (!found)
-        IMMDeviceEnumerator_GetDefaultAudioEndpoint(en, eCapture, eConsole, &found);
+    if (!found) IMMDeviceEnumerator_GetDefaultAudioEndpoint(en, eCapture, eConsole, &found);
     return found;
 }
 
@@ -179,7 +174,7 @@ struct sa_input {
 #endif
 
 /* KSDATAFORMAT_SUBTYPE_IEEE_FLOAT */
-static const GUID k_SUBTYPE_FLOAT = { 0x00000003, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71 } };
+static const GUID k_SUBTYPE_FLOAT = {0x00000003, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
 
 static int native_format(sa_input_t *in, const WAVEFORMATEX *mf)
 {
@@ -193,8 +188,7 @@ static int native_format(sa_input_t *in, const WAVEFORMATEX *mf)
         if (x->Samples.wValidBitsPerSample)
             in->bytes = mf->wBitsPerSample / 8; /* container size is what is in the buffer */
     }
-    if (in->channels < 1 || (in->is_float && in->bytes != 4) || in->bytes < 2 || in->bytes > 4)
-        return 0;
+    if (in->channels < 1 || (in->is_float && in->bytes != 4) || in->bytes < 2 || in->bytes > 4) return 0;
     in->native = 1;
     return 1;
 }
@@ -216,8 +210,7 @@ static const int16_t *native_convert(sa_input_t *in, const BYTE *data, UINT32 fr
 {
     if (frames > in->conv_frames) {
         int16_t *n = realloc(in->conv, (size_t)frames * 4);
-        if (!n)
-            return NULL;
+        if (!n) return NULL;
         in->conv = n;
         in->conv_frames = frames;
     }
@@ -243,7 +236,7 @@ static void fail_audio(HRESULT hr)
 
 /* ---- Windows XP: no WASAPI, so capture through waveIn ---- */
 
-#define WIN_BUFS 8
+#define WIN_BUFS   8
 #define WIN_FRAMES 960 /* 20 ms at 48 kHz */
 
 static int wavein_pick(int line, const char *product)
@@ -252,13 +245,11 @@ static int wavein_pick(int line, const char *product)
     int usb = -1;
     for (UINT i = 0; i < n; i++) {
         WAVEINCAPSA caps;
-        if (waveInGetDevCapsA(i, &caps, sizeof(caps)) != MMSYSERR_NOERROR)
-            continue;
+        if (waveInGetDevCapsA(i, &caps, sizeof(caps)) != MMSYSERR_NOERROR) continue;
         if (line ? sa_line_name_matches(caps.szPname)
                  : ((product && *product && sa_name_matches(caps.szPname, product)) || sa_box_name(caps.szPname)))
             return (int)i;
-        if (!line && usb < 0 && upper_contains(caps.szPname, "USB AUDIO"))
-            usb = (int)i;
+        if (!line && usb < 0 && upper_contains(caps.szPname, "USB AUDIO")) usb = (int)i;
     }
     return line ? (n ? (int)WAVE_MAPPER : -2) : usb >= 0 ? usb : -2;
 }
@@ -273,14 +264,13 @@ static void wavein_capture(sa_input_t *in, int line)
         SetEvent(in->ready);
         return;
     }
-    WAVEFORMATEX wf = { WAVE_FORMAT_PCM, 2, 48000, 48000 * 4, 4, 16, 0 };
+    WAVEFORMATEX wf = {WAVE_FORMAT_PCM, 2, 48000, 48000 * 4, 4, 16, 0};
     HANDLE ev = CreateEventW(NULL, FALSE, FALSE, NULL);
     HWAVEIN wi = NULL;
     MMRESULT mr = ev ? waveInOpen(&wi, (UINT)dev, &wf, (DWORD_PTR)ev, 0, CALLBACK_EVENT) : MMSYSERR_NOMEM;
     if (mr != MMSYSERR_NOERROR) {
         sa_set_error("Windows would not open the Dazzle's sound input (waveIn error %u)", (unsigned)mr);
-        if (ev)
-            CloseHandle(ev);
+        if (ev) CloseHandle(ev);
         SetEvent(in->ready);
         return;
     }
@@ -300,8 +290,7 @@ static void wavein_capture(sa_input_t *in, int line)
     while (!__atomic_load_n(&in->quit, __ATOMIC_ACQUIRE)) {
         WaitForSingleObject(ev, 50);
         for (int i = 0; i < WIN_BUFS; i++) {
-            if (!(hdr[i].dwFlags & WHDR_DONE))
-                continue;
+            if (!(hdr[i].dwFlags & WHDR_DONE)) continue;
             if (hdr[i].dwBytesRecorded)
                 in->cb((const int16_t *)(const void *)hdr[i].lpData, (int)(hdr[i].dwBytesRecorded / 4), in->user);
             hdr[i].dwFlags &= ~WHDR_DONE;
@@ -327,25 +316,23 @@ static void *capture_thread(void *arg)
     IAudioCaptureClient *cc = NULL;
     int com = SUCCEEDED(CoInitializeEx(NULL, COINIT_MULTITHREADED));
 
-    WAVEFORMATEX wf = { WAVE_FORMAT_PCM, 2, 48000, 48000 * 4, 4, 16, 0 };
+    WAVEFORMATEX wf = {WAVE_FORMAT_PCM, 2, 48000, 48000 * 4, 4, 16, 0};
     in->rate = 48000;
-    HRESULT hr = CoCreateInstance(&k_CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &k_IID_IMMDeviceEnumerator,
-                                  (void **)&en);
+    HRESULT hr =
+        CoCreateInstance(&k_CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &k_IID_IMMDeviceEnumerator, (void **)&en);
     int line = sa_line_in();
     if (FAILED(hr)) {
         /* no MMDevice API: Windows XP */
         wavein_capture(in, line);
         goto out;
     }
-    if (SUCCEEDED(hr) &&
-        !(dev = line ? find_line_endpoint(en) : find_endpoint(en, in->vid, in->pid, in->product))) {
+    if (SUCCEEDED(hr) && !(dev = line ? find_line_endpoint(en) : find_endpoint(en, in->vid, in->pid, in->product))) {
         sa_set_error(line ? "Windows has no Line In sound input (check Sound settings > Recording)"
                           : "Windows has no sound input for the Dazzle (check Sound settings > Recording)");
         SetEvent(in->ready);
         goto out;
     }
-    if (SUCCEEDED(hr))
-        hr = IMMDevice_Activate(dev, &k_IID_IAudioClient, CLSCTX_ALL, NULL, (void **)&ac);
+    if (SUCCEEDED(hr)) hr = IMMDevice_Activate(dev, &k_IID_IAudioClient, CLSCTX_ALL, NULL, (void **)&ac);
     if (FAILED(hr)) {
         fail_audio(hr);
         SetEvent(in->ready);
@@ -368,8 +355,7 @@ static void *capture_thread(void *arg)
         int ok = SUCCEEDED(IMMDevice_Activate(dev, &k_IID_IAudioClient, CLSCTX_ALL, NULL, (void **)&ac)) &&
                  SUCCEEDED(IAudioClient_GetMixFormat(ac, &mf)) && native_format(in, mf) &&
                  SUCCEEDED(IAudioClient_Initialize(ac, AUDCLNT_SHAREMODE_SHARED, 0, 2000000, 0, mf, NULL));
-        if (mf)
-            CoTaskMemFree(mf);
+        if (mf) CoTaskMemFree(mf);
         if (!ok) {
             if (!sa_last_error())
                 sa_set_error("Windows would not open the Dazzle's sound input (error 0x%08lx)", (unsigned long)hr);
@@ -378,8 +364,7 @@ static void *capture_thread(void *arg)
         }
     }
     hr = IAudioClient_GetService(ac, &k_IID_IAudioCaptureClient, (void **)&cc);
-    if (SUCCEEDED(hr))
-        hr = IAudioClient_Start(ac);
+    if (SUCCEEDED(hr)) hr = IAudioClient_Start(ac);
     if (FAILED(hr)) {
         fail_audio(hr);
         SetEvent(in->ready);
@@ -391,18 +376,17 @@ static void *capture_thread(void *arg)
     while (!__atomic_load_n(&in->quit, __ATOMIC_ACQUIRE)) {
         Sleep(5);
         UINT32 avail = 0;
-        while (!__atomic_load_n(&in->quit, __ATOMIC_ACQUIRE) && SUCCEEDED(IAudioCaptureClient_GetNextPacketSize(cc, &avail)) && avail) {
+        while (!__atomic_load_n(&in->quit, __ATOMIC_ACQUIRE) &&
+               SUCCEEDED(IAudioCaptureClient_GetNextPacketSize(cc, &avail)) && avail) {
             BYTE *data;
             UINT32 frames;
             DWORD flags;
-            if (FAILED(IAudioCaptureClient_GetBuffer(cc, &data, &frames, &flags, NULL, NULL)))
-                break;
+            if (FAILED(IAudioCaptureClient_GetBuffer(cc, &data, &frames, &flags, NULL, NULL))) break;
             if (in->native) {
                 const int16_t *pcm = native_convert(in, data, frames, flags & AUDCLNT_BUFFERFLAGS_SILENT);
-                if (pcm)
-                    in->cb(pcm, (int)frames, in->user);
+                if (pcm) in->cb(pcm, (int)frames, in->user);
             } else if (flags & AUDCLNT_BUFFERFLAGS_SILENT) {
-                static const int16_t zeros[960 * 2] = { 0 };
+                static const int16_t zeros[960 * 2] = {0};
                 for (UINT32 left = frames; left > 0;) {
                     UINT32 chunk = left > 960 ? 960 : left;
                     in->cb(zeros, (int)chunk, in->user);
@@ -421,18 +405,15 @@ out:
     if (dev) IMMDevice_Release(dev);
     if (en) IMMDeviceEnumerator_Release(en);
     timeEndPeriod(1);
-    if (com)
-        CoUninitialize();
+    if (com) CoUninitialize();
     return NULL;
 }
 
-sa_input_t *sa_input_start(uint16_t vid, uint16_t pid, const char *product, sa_input_cb cb, void *user,
-                           int *rate)
+sa_input_t *sa_input_start(uint16_t vid, uint16_t pid, const char *product, sa_input_cb cb, void *user, int *rate)
 {
     sa_set_error(NULL);
     sa_input_t *in = calloc(1, sizeof(*in));
-    if (!in)
-        return NULL;
+    if (!in) return NULL;
     in->vid = vid;
     in->pid = pid;
     snprintf(in->product, sizeof(in->product), "%s", product ? product : "");
@@ -440,8 +421,7 @@ sa_input_t *sa_input_start(uint16_t vid, uint16_t pid, const char *product, sa_i
     in->user = user;
     in->ready = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!in->ready || pthread_create(&in->thread, NULL, capture_thread, in)) {
-        if (in->ready)
-            CloseHandle(in->ready);
+        if (in->ready) CloseHandle(in->ready);
         free(in);
         return NULL;
     }
@@ -452,15 +432,13 @@ sa_input_t *sa_input_start(uint16_t vid, uint16_t pid, const char *product, sa_i
         free(in);
         return NULL;
     }
-    if (rate)
-        *rate = in->rate;
+    if (rate) *rate = in->rate;
     return in;
 }
 
 void sa_input_stop(sa_input_t *in)
 {
-    if (!in)
-        return;
+    if (!in) return;
     __atomic_store_n(&in->quit, 1, __ATOMIC_RELEASE);
     pthread_join(in->thread, NULL);
     CloseHandle(in->ready);
@@ -470,7 +448,7 @@ void sa_input_stop(sa_input_t *in)
 
 /* ---- playback ---- */
 
-#define OUT_BUFS 6
+#define OUT_BUFS   6
 #define OUT_FRAMES 960 /* 20 ms at 48 kHz: 10 ms buffers glitch when the machine is busy */
 
 struct sa_output {
@@ -492,8 +470,7 @@ static void *playback_thread(void *arg)
     while (!__atomic_load_n(&out->quit, __ATOMIC_ACQUIRE)) {
         for (int i = 0; i < OUT_BUFS; i++) {
             WAVEHDR *h = &out->hdr[i];
-            if (h->dwUser && !(h->dwFlags & WHDR_DONE))
-                continue; /* still queued */
+            if (h->dwUser && !(h->dwFlags & WHDR_DONE)) continue; /* still queued */
             out->cb(out->buf[i], out->frames, out->user);
             h->dwUser = 1;
             h->dwFlags &= ~WHDR_DONE;
@@ -507,14 +484,12 @@ static void *playback_thread(void *arg)
 sa_output_t *sa_output_start(int rate, sa_output_cb cb, void *user)
 {
     sa_output_t *out = calloc(1, sizeof(*out));
-    if (!out)
-        return NULL;
-    WAVEFORMATEX wf = { WAVE_FORMAT_PCM, 2, (DWORD)rate, (DWORD)rate * 4, 4, 16, 0 };
+    if (!out) return NULL;
+    WAVEFORMATEX wf = {WAVE_FORMAT_PCM, 2, (DWORD)rate, (DWORD)rate * 4, 4, 16, 0};
     out->event = CreateEventW(NULL, FALSE, FALSE, NULL);
     if (!out->event ||
         waveOutOpen(&out->wo, WAVE_MAPPER, &wf, (DWORD_PTR)out->event, 0, CALLBACK_EVENT) != MMSYSERR_NOERROR) {
-        if (out->event)
-            CloseHandle(out->event);
+        if (out->event) CloseHandle(out->event);
         free(out);
         return NULL;
     }
@@ -535,8 +510,7 @@ sa_output_t *sa_output_start(int rate, sa_output_cb cb, void *user)
 
 void sa_output_stop(sa_output_t *out)
 {
-    if (!out)
-        return;
+    if (!out) return;
     if (out->thread) {
         __atomic_store_n(&out->quit, 1, __ATOMIC_RELEASE);
         SetEvent(out->event);

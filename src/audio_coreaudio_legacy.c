@@ -25,8 +25,7 @@ static int list_devices(AudioDeviceID **out)
     UInt32 sz = 0;
     Boolean writable;
     *out = NULL;
-    if (AudioHardwareGetPropertyInfo(kAudioHardwarePropertyDevices, &sz, &writable) || !sz)
-        return 0;
+    if (AudioHardwareGetPropertyInfo(kAudioHardwarePropertyDevices, &sz, &writable) || !sz) return 0;
     AudioDeviceID *ids = malloc(sz);
     if (!ids || AudioHardwareGetProperty(kAudioHardwarePropertyDevices, &sz, ids)) {
         free(ids);
@@ -55,8 +54,7 @@ static void device_name(AudioDeviceID id, char *out, UInt32 len)
 {
     UInt32 sz = len;
     out[0] = 0;
-    if (AudioDeviceGetProperty(id, 0, true, kAudioDevicePropertyDeviceName, &sz, out))
-        out[0] = 0;
+    if (AudioDeviceGetProperty(id, 0, true, kAudioDevicePropertyDeviceName, &sz, out)) out[0] = 0;
     out[len - 1] = 0;
 }
 
@@ -67,11 +65,9 @@ static AudioDeviceID find_device(const char *product)
     int n = list_devices(&ids);
     for (int i = 0; i < n && found == kAudioDeviceUnknown; i++) {
         char name[256];
-        if (input_channels(ids[i]) == 0)
-            continue;
+        if (input_channels(ids[i]) == 0) continue;
         device_name(ids[i], name, sizeof(name));
-        if (sa_name_matches(name, product))
-            found = ids[i];
+        if (sa_name_matches(name, product)) found = ids[i];
     }
     free(ids);
     return found;
@@ -85,15 +81,13 @@ static AudioDeviceID find_line_in(void)
     int n = list_devices(&ids);
     for (int i = 0; i < n && found == kAudioDeviceUnknown; i++) {
         char name[256];
-        if (input_channels(ids[i]) == 0)
-            continue;
+        if (input_channels(ids[i]) == 0) continue;
         device_name(ids[i], name, sizeof(name));
         if (sa_line_name_matches(name)) {
             found = ids[i];
             break;
         }
-        if (sa_box_name(name))
-            continue;
+        if (sa_box_name(name)) continue;
         UInt32 sz = 0;
         Boolean writable;
         if (!AudioDeviceGetPropertyInfo(ids[i], 0, true, kAudioDevicePropertyDataSources, &sz, &writable) && sz) {
@@ -110,20 +104,17 @@ static AudioDeviceID find_line_in(void)
             }
             free(srcs);
         }
-        if (fallback == kAudioDeviceUnknown)
-            fallback = ids[i];
+        if (fallback == kAudioDeviceUnknown) fallback = ids[i];
     }
     free(ids);
-    if (found != kAudioDeviceUnknown)
-        return found;
+    if (found != kAudioDeviceUnknown) return found;
     AudioDeviceID def = kAudioDeviceUnknown;
     UInt32 sz = sizeof(def);
     if (!AudioHardwareGetProperty(kAudioHardwarePropertyDefaultInputDevice, &sz, &def) && def != kAudioDeviceUnknown &&
         input_channels(def) > 0) {
         char name[256];
         device_name(def, name, sizeof(name));
-        if (!sa_box_name(name))
-            return def;
+        if (!sa_box_name(name)) return def;
     }
     return fallback;
 }
@@ -151,8 +142,7 @@ static OSStatus input_proc(AudioDeviceID dev, const AudioTimeStamp *now, const A
 {
     (void)dev, (void)now, (void)in_time, (void)out, (void)out_time;
     sa_input_t *c = ctx;
-    if (!in || !in->mNumberBuffers || !in->mBuffers[0].mData || !in->mBuffers[0].mNumberChannels)
-        return noErr;
+    if (!in || !in->mNumberBuffers || !in->mBuffers[0].mData || !in->mBuffers[0].mNumberChannels) return noErr;
     /* interleaved (one buffer, 1 or more channels) or one buffer per channel */
     const AudioBuffer *bufs = in->mBuffers; /* mNumberBuffers of them, though declared [1] */
     const AudioBuffer *b0 = &bufs[0];
@@ -174,7 +164,10 @@ static OSStatus input_proc(AudioDeviceID dev, const AudioTimeStamp *now, const A
     return noErr;
 }
 
-const char *sa_backend_name(void) { return "Core Audio"; }
+const char *sa_backend_name(void)
+{
+    return "Core Audio";
+}
 
 sa_input_t *sa_input_start(uint16_t vid, uint16_t pid, const char *product, sa_input_cb cb, void *user, int *rate)
 {
@@ -194,8 +187,7 @@ sa_input_t *sa_input_start(uint16_t vid, uint16_t pid, const char *product, sa_i
         f.mSampleRate = 48000;
 
     sa_input_t *c = calloc(1, sizeof(*c));
-    if (!c)
-        return NULL;
+    if (!c) return NULL;
     c->dev = id;
     c->cb = cb;
     c->user = user;
@@ -210,15 +202,13 @@ sa_input_t *sa_input_start(uint16_t vid, uint16_t pid, const char *product, sa_i
         free(c);
         return NULL;
     }
-    if (rate)
-        *rate = (int)f.mSampleRate;
+    if (rate) *rate = (int)f.mSampleRate;
     return c;
 }
 
 void sa_input_stop(sa_input_t *c)
 {
-    if (!c)
-        return;
+    if (!c) return;
     AudioDeviceStop(c->dev, input_proc);
     AudioDeviceRemoveIOProc(c->dev, input_proc);
     free(c);
@@ -243,14 +233,12 @@ static OSStatus render(void *ctx, AudioUnitRenderActionFlags *flags, const Audio
 
 sa_output_t *sa_output_start(int rate, sa_output_cb cb, void *user)
 {
-    ComponentDescription d = { kAudioUnitType_Output, kAudioUnitSubType_DefaultOutput, kAudioUnitManufacturer_Apple,
-                               0, 0 };
+    ComponentDescription d = {kAudioUnitType_Output, kAudioUnitSubType_DefaultOutput, kAudioUnitManufacturer_Apple, 0,
+                              0};
     Component comp = FindNextComponent(NULL, &d);
-    if (!comp)
-        return NULL;
+    if (!comp) return NULL;
     sa_output_t *o = calloc(1, sizeof(*o));
-    if (!o)
-        return NULL;
+    if (!o) return NULL;
     o->cb = cb;
     o->user = user;
     if (OpenAComponent(comp, &o->unit)) {
@@ -271,7 +259,7 @@ sa_output_t *sa_output_start(int rate, sa_output_cb cb, void *user)
     f.mBytesPerFrame = 4;
     f.mChannelsPerFrame = 2;
     f.mBitsPerChannel = 16;
-    AURenderCallbackStruct rcb = { render, o };
+    AURenderCallbackStruct rcb = {render, o};
     if (AudioUnitSetProperty(o->unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &f, sizeof(f)) ||
         AudioUnitSetProperty(o->unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &rcb,
                              sizeof(rcb)) ||
@@ -285,8 +273,7 @@ sa_output_t *sa_output_start(int rate, sa_output_cb cb, void *user)
 
 void sa_output_stop(sa_output_t *o)
 {
-    if (!o)
-        return;
+    if (!o) return;
     AudioOutputUnitStop(o->unit);
     AudioUnitUninitialize(o->unit);
     CloseComponent(o->unit);

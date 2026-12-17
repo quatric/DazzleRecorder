@@ -1,0 +1,6 @@
+# Paths (directories or files) that the C formatter must leave alone.
+# Third-party, generated and Objective-C code is kept byte-for-byte.
+vendor
+src/em2828x_tables.h
+src/go7007_blobs.h
+src/go7007_saa7115.h

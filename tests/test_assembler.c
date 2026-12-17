@@ -5,10 +5,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define W 720
-#define H 480
+#define W      720
+#define H      480
 #define STRIDE (W * 2)
-#define PKT 3072
+#define PKT    3072
 
 static int frames, failures;
 static uint8_t last_frame[W * H * 2];
@@ -21,7 +21,10 @@ static void on_frame(const dvc100_frame_t *f, void *user)
 }
 
 /* pixel value encodes the frame row and frame number */
-static uint8_t pattern(int frame, int row, int col) { return (uint8_t)(row * 7 + col + frame * 31); }
+static uint8_t pattern(int frame, int row, int col)
+{
+    return (uint8_t)(row * 7 + col + frame * 31);
+}
 
 static void send_field(dvc100_assembler_t *a, int frame, int top, int seq, int with_88)
 {
@@ -49,8 +52,7 @@ static void send_field(dvc100_assembler_t *a, int frame, int top, int seq, int w
             first = 0;
         }
         size_t n = PKT - hdr;
-        if (n > field_bytes - off)
-            n = field_bytes - off;
+        if (n > field_bytes - off) n = field_bytes - off;
         memcpy(pkt + hdr, field + off, n);
         dvc100_asm_packet(a, pkt, hdr + n);
         off += n;
@@ -96,14 +98,14 @@ int main(void)
     send_field(&a, 7, 1, 4, 0);
     send_field(&a, 7, 0, 5, 0);
     if (frames != before + 1 || a.dropped != 1) {
-        fprintf(stderr, "FAIL: dropped-field handling (frames %d, dropped %llu)\n",
-                frames - before, (unsigned long long)a.dropped);
+        fprintf(stderr, "FAIL: dropped-field handling (frames %d, dropped %llu)\n", frames - before,
+                (unsigned long long)a.dropped);
         failures++;
     }
     check_frame(7, "after drop");
 
     /* VBI packets are ignored */
-    uint8_t vbi[64] = { 0x33, 0x95, 0x00, 0x00 };
+    uint8_t vbi[64] = {0x33, 0x95, 0x00, 0x00};
     dvc100_asm_packet(&a, vbi, sizeof(vbi));
     send_field(&a, 8, 1, 6, 0);
     send_field(&a, 8, 0, 7, 0);

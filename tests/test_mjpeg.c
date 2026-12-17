@@ -9,8 +9,7 @@
 static uint8_t *slurp(const char *path, size_t *n)
 {
     FILE *f = fopen(path, "rb");
-    if (!f)
-        return NULL;
+    if (!f) return NULL;
     fseek(f, 0, SEEK_END);
     *n = (size_t)ftell(f);
     fseek(f, 0, SEEK_SET);
@@ -52,8 +51,7 @@ static int check(const char *dir, const char *name, int w, int h, int gray)
             int Y = o[0], dy;
             const uint8_t *rp = ref + ((size_t)y * w + x) * (gray ? 1 : 3);
             dy = abs(Y - rp[0]);
-            if (dy > ymax)
-                ymax = dy;
+            if (dy > ymax) ymax = dy;
             if (!gray && !(x & 1)) {
                 const uint8_t *pair = yuyv + ((size_t)y * ow + (size_t)x) * 2;
                 csum += abs(pair[1] - rp[1]) + abs(pair[3] - rp[2]);
