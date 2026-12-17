@@ -4,3 +4,5 @@ vendor
 src/em2828x_tables.h
 src/go7007_blobs.h
 src/go7007_saa7115.h
+tools/gen_em2828x_tables.py
+tools/gen_go7007_blobs.py
