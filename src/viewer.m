@@ -653,6 +653,7 @@ static void audio_cb(const int16_t *s, int frames, void *user)
         if ([a isEqualToString:@"--line-in"]) sa_set_line_in(1);
 
     [self buildMenu];
+    NSLog(@"DazzleRecorder: launched on macOS %@, opening the capture device", NSProcessInfo.processInfo.operatingSystemVersionString);
     int r = dvc100_open(&_dev, 0, 0);
     if (!r)
         r = dvc100_init(_dev, input, norm);
@@ -687,7 +688,25 @@ static void audio_cb(const int16_t *s, int frames, void *user)
     };
     CVPixelBufferPoolCreate(NULL, NULL, (__bridge CFDictionaryRef)attrs, &_pool);
 
-    [self buildWindow];
+    NSLog(@"DazzleRecorder: device ready, building the window");
+    /* An exception while the window is built (an API an old macOS lacks, a layout it rejects) is swallowed by the run loop,
+     * which left the menu bar and no window. Say what it was and show the window anyway, so the app is usable and the
+     * cause is readable. */
+    @try {
+        [self buildWindow];
+    } @catch (NSException *e) {
+        NSLog(@"DazzleRecorder: building the window failed: %@ %@\n%@", e.name, e.reason, e.callStackSymbols);
+        if (_window) {
+            [_window center];
+            [_window makeKeyAndOrderFront:nil];
+        }
+        [NSApp activateIgnoringOtherApps:YES];
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = @"DazzleRecorder could not build its window completely";
+        alert.informativeText = [NSString stringWithFormat:@"%@: %@\n\nPlease report this at github.com/quatric/DazzleRecorder/issues.", e.name, e.reason];
+        [alert runModal];
+    }
+    NSLog(@"DazzleRecorder: window %@, visible %d, frame %@", _window ? @"built" : @"MISSING", _window.isVisible, _window ? NSStringFromRect(_window.frame) : @"-");
     [_inputPopup selectItemAtIndex:input == DVC100_INPUT_SVIDEO ? 1 : 0];
 
     /* the preview layer's clock is the host clock, so frames can say when to appear (see pushFrame) */
