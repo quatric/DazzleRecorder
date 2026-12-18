@@ -579,6 +579,17 @@ static void sync_probe(go7007_t *g, int size, int secs, int with_audio)
         with_audio ? " + audio poll" : "              ", bytes, reads, el, (double)bytes / 1.024 / (double)el, longest);
 }
 
+/* The input the scan found the picture on (-1: the apps' composite). go7007_init_decoder always selects the composite
+ * input, so every re-initialisation in the later stages must select this one again, or the stages run on an input with
+ * no picture. */
+static int diag_input = -1;
+static int diag_init_decoder(go7007_t *g)
+{
+    int r = go7007_init_decoder(g);
+    if (!r && diag_input >= 0) r = go7007_set_input_mode(g, diag_input);
+    return r;
+}
+
 static unsigned long ap_abytes; /* audio bytes seen by the last async_probe */
 static int ap_apeak;            /* and their peak amplitude */
 static int audio_seen;          /* any non-zero audio sample during the audio probes */
@@ -749,7 +760,7 @@ static int restart_encoder(go7007_t *g, const uint8_t *boot, size_t bl, const ui
         r = go7007_boot(g, boot, bl);
         if (!r) {
             step = "decoder setup";
-            r = go7007_init_decoder(g);
+            r = diag_init_decoder(g);
         }
         if (!r) {
             step = "encoder start";
@@ -880,7 +891,7 @@ static void audio_probes(go7007_t *g, const uint8_t *boot, size_t bl, const uint
                 go7007_write_addr(g, 0x3c80, dat0);
                 go7007_write_addr(g, 0x3c82, dir0);
             }
-            go7007_init_decoder(g);
+            diag_init_decoder(g);
         }
     }
     say("%s\n", audio_seen ? "NON-ZERO AUDIO was seen: see the marked lines"
@@ -986,7 +997,7 @@ int main(int argc, char **argv)
     int dec_ok = 0;
     if (!have21) {
         result("decoder setup", "SKIP", "no decoder at 0x21");
-    } else if ((r = go7007_init_decoder(g))) {
+    } else if ((r = diag_init_decoder(g))) {
         result("decoder setup", "FAIL", libusb_strerror(r));
     } else {
         /* the same registers go7007_init_decoder writes last: they must read back what was written */
@@ -1089,8 +1100,11 @@ int main(int argc, char **argv)
             best = bestc;
         }
         go7007_set_input(g, 0); /* the apps' composite input */
-        if (best >= 0 && best != (go7007_decoder_is_adv7180(g) ? 4 : 0))
-            go7007_set_input_mode(g, best); /* stream from where the picture is */
+        if (best >= 0 && best != (go7007_decoder_is_adv7180(g) ? 4 : 0)) {
+            go7007_set_input_mode(
+                g, best); /* stream from where the picture is, also after every later re-initialisation */
+            diag_input = best;
+        }
         if (best >= 0)
             result("input scan", "PASS",
                    best == (go7007_decoder_is_adv7180(g) ? 4 : 0)
@@ -1134,7 +1148,7 @@ int main(int argc, char **argv)
             go7007_write_addr(g, 0x3c80, dat0);
             go7007_write_addr(g, 0x3c82, dir0);
         }
-        go7007_init_decoder(g); /* in case a pin reset it */
+        diag_init_decoder(g); /* in case a pin reset it */
         result("gpio probe", woke ? "PASS" : "FAIL",
                woke ? "a pin changed the decoder status: tell me which" : "no pin changed the decoder status");
     }
@@ -1181,7 +1195,7 @@ int main(int argc, char **argv)
         int cand = -1;
         for (int pin = 0; pin < 7; pin++) {
             uint8_t before = 0xee, low = 0xee, after = 0xee, st1 = 0xee, st2 = 0xee;
-            go7007_init_decoder(g);
+            diag_init_decoder(g);
             go7007_i2c_read(g, 0x21, 0x85, &before);
             go7007_vendor(g, 0x40, 0x7f00 | (0x7f & ~(1 << pin)), 0, NULL, 0, 0);
             struct timespec ts = {0, 150 * 1000 * 1000};
@@ -1227,7 +1241,7 @@ int main(int argc, char **argv)
                 say(" %02x/%02x", a, b);
             }
             say("\n");
-            go7007_init_decoder(g);
+            diag_init_decoder(g);
             nanosleep(&ts, NULL);
             say("status 0x1e/0x1f after the reset and our setup, ten readings:");
             int live = 0;
@@ -1281,7 +1295,7 @@ int main(int argc, char **argv)
             say("%s%s\n", errs >= 3 ? "  (bus not answering, stopped)" : "", !found && errs < 3 ? "  (nothing)" : "");
         }
         go7007_vendor(g, 0x40, 0x7f7f, 0, NULL, 0, 0);
-        go7007_init_decoder(g);
+        diag_init_decoder(g);
         result("i2c scan per port state", "PASS", "see the lines above: any address that is not 0x21 is new");
     }
 
@@ -1302,7 +1316,7 @@ int main(int argc, char **argv)
         for (int i = 0; i < 16; i++)
             say(" %02x", ver[i]);
         say("\nname: %s\n", name);
-        go7007_init_decoder(g); /* reg 0 is the ADV7180's input control: undo the writes above */
+        diag_init_decoder(g); /* reg 0 is the ADV7180's input control: undo the writes above */
         const char *chip = !memcmp(name, "0123456789abcdef", 16)   ? "ADV7180 (reg 0 is a plain register)"
                            : !memcmp(name + 1, "f7115", 5)         ? "SAA7115"
                            : !memcmp(name + 1, "f7114", 5)         ? "SAA7114"
