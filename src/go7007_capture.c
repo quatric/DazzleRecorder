@@ -23,7 +23,11 @@ static uint8_t *load(const char *path, size_t *len)
     uint8_t *b = malloc(1 << 20);
     *len = b ? fread(b, 1, 1 << 20, f) : 0;
     fclose(f);
-    return *len ? b : NULL;
+    if (!*len) {
+        free(b);
+        return NULL;
+    }
+    return b;
 }
 
 struct sink {
