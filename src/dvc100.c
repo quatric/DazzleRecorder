@@ -1512,13 +1512,17 @@ static void stream_stop(dvc100_t *dev, iso_stream_t *s)
     /* the event thread reaps the cancelled transfers */
     for (int t = 0; t < 2000 && __atomic_load_n(&s->active, __ATOMIC_SEQ_CST) > 0; t++)
         msleep(1);
+    int still_active = __atomic_load_n(&s->active, __ATOMIC_SEQ_CST);
+    if (still_active > 0) /* libusb still owns them: leaking is safer than freeing them under it */
+        dbg(0, "timed out waiting for %d transfers on ep 0x%02x to cancel", still_active, s->ep);
     for (int i = 0; i < NUM_XFERS; i++) {
-        if (s->xfers[i]) libusb_free_transfer(s->xfers[i]);
-        free(s->bufs[i]);
+        if (still_active <= 0) {
+            if (s->xfers[i]) libusb_free_transfer(s->xfers[i]);
+            free(s->bufs[i]);
+        }
         s->xfers[i] = NULL;
         s->bufs[i] = NULL;
     }
-    __atomic_store_n(&s->active, 0, __ATOMIC_SEQ_CST);
     libusb_set_interface_alt_setting(dev->h, s->iface, 0);
     if (!__atomic_load_n(&dev->video.running, __ATOMIC_ACQUIRE) &&
         !__atomic_load_n(&dev->audio.running, __ATOMIC_ACQUIRE) && dev->thread_started) {
