@@ -849,8 +849,15 @@ static void audio_cb(const int16_t *s, int frames, void *user)
     _monitorCheck.state = [NSUserDefaults.standardUserDefaults boolForKey:@"monitor"] ? NSControlStateValueOn
                                                                                       : NSControlStateValueOff;
 
-    _volumeSlider = [NSSlider sliderWithValue:g_volume minValue:0 maxValue:1 target:self action:@selector(volumeChanged:)];
-    [_volumeSlider.widthAnchor constraintEqualToConstant:80].active = YES;
+    /* +sliderWithValue:... is 10.12 and layout anchors are 10.11: either one throws on 10.9 and takes the window with it */
+    _volumeSlider = [[NSSlider alloc] initWithFrame:NSMakeRect(0, 0, 80, 21)];
+    _volumeSlider.minValue = 0;
+    _volumeSlider.maxValue = 1;
+    _volumeSlider.floatValue = g_volume;
+    _volumeSlider.continuous = YES;
+    _volumeSlider.target = self;
+    _volumeSlider.action = @selector(volumeChanged:);
+    limit_size(_volumeSlider, 80, 80, 0);
 
     _statusLabel = make_label(@"");
     _statusLabel.textColor = label_color(YES);
