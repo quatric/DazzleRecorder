@@ -104,6 +104,56 @@ int main(void)
     }
     check_frame(7, "after drop");
 
+    /* a packet the bus lost (iso status error) leaves its lines stale, but later lines stay aligned */
+    int before2 = frames;
+    send_field(&a, 9, 1, 8, 0);
+    send_field(&a, 9, 0, 9, 0);
+    check_frame(9, "clean before loss");
+    {
+        /* top field of frame 10 with one 3072-byte packet lost */
+        size_t fb = (size_t)STRIDE * (H / 2);
+        uint8_t *field = malloc(fb);
+        for (int line = 0; line < H / 2; line++)
+            for (int c = 0; c < STRIDE; c++)
+                field[line * STRIDE + c] = pattern(10, line * 2, c);
+        uint8_t pkt[PKT];
+        size_t off = 0;
+        int idx = 0, first = 1;
+        while (off < fb) {
+            size_t hdr = 0;
+            if (first) {
+                pkt[0] = 0x22;
+                pkt[1] = 0x5a;
+                pkt[2] = 20 << 1;
+                pkt[3] = 0;
+                hdr = 4;
+                first = 0;
+            }
+            size_t n = PKT - hdr;
+            if (n > fb - off) n = fb - off;
+            memcpy(pkt + hdr, field + off, n);
+            if (idx == 3)
+                dvc100_asm_gap(&a, PKT);
+            else
+                dvc100_asm_packet(&a, pkt, hdr + n);
+            off += n;
+            idx++;
+        }
+        free(field);
+    }
+    send_field(&a, 10, 0, 21, 0);
+    int bad = 0;
+    for (int row = 0; row < H; row++)
+        for (int c = 0; c < STRIDE; c++)
+            if (last_frame[row * STRIDE + c] != pattern(10, row, c)) {
+                bad++;
+                c = STRIDE;
+            }
+    if (frames != before2 + 2 || bad > 4) {
+        fprintf(stderr, "FAIL: lost packet shifted the field (%d bad rows)\n", bad);
+        failures++;
+    }
+
     /* VBI packets are ignored */
     uint8_t vbi[64] = {0x33, 0x95, 0x00, 0x00};
     dvc100_asm_packet(&a, vbi, sizeof(vbi));

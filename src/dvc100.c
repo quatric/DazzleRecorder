@@ -100,6 +100,8 @@ typedef struct iso_stream {
     int iface;
     uint8_t ep;
     void (*packet)(dvc100_t *dev, const uint8_t *p, size_t len);
+    /* a packet the bus lost: advance past its bytes so the rest of the field stays aligned */
+    void (*gap)(dvc100_t *dev, size_t len);
     struct libusb_transfer *xfers[8];
     uint8_t *bufs[8];
     volatile int running;
@@ -107,6 +109,7 @@ typedef struct iso_stream {
 } iso_stream_t;
 
 static void video_packet(dvc100_t *dev, const uint8_t *p, size_t len);
+static void video_gap(dvc100_t *dev, size_t len);
 static void audio_packet(dvc100_t *dev, const uint8_t *p, size_t len);
 
 struct dvc100 {
@@ -442,7 +445,8 @@ int dvc100_open(dvc100_t **out, uint16_t vid, uint16_t pid)
         return open_failure(1, r);
     }
     dev->claimed = 1;
-    dev->video = (iso_stream_t){.owner = dev, .iface = VIDEO_IFACE, .ep = VIDEO_EP, .packet = video_packet};
+    dev->video =
+        (iso_stream_t){.owner = dev, .iface = VIDEO_IFACE, .ep = VIDEO_EP, .packet = video_packet, .gap = video_gap};
     dev->audio = (iso_stream_t){.owner = dev, .iface = AUDIO_IFACE, .ep = AUDIO_EP, .packet = audio_packet};
     libusb_set_interface_alt_setting(dev->h, VIDEO_IFACE, 0);
     *out = dev;
@@ -1425,6 +1429,20 @@ static void asm_emit(dvc100_assembler_t *a)
     a->got_top = a->got_bottom = 0;
 }
 
+/* A lost packet: the field's bytes were never received. Skip their slot so later lines are not
+ * written shifted; the lost lines keep the previous field's pixels. */
+void dvc100_asm_gap(dvc100_assembler_t *a, size_t len)
+{
+    if (!a->have_field) return;
+    const size_t field_bytes = (size_t)a->width * 2 * (size_t)(a->height / 2);
+    a->field_off += len;
+    if (a->field_off > field_bytes) a->field_off = field_bytes;
+    if (a->field_off >= field_bytes && !a->cur_top) {
+        asm_emit(a);
+        a->have_field = 0;
+    }
+}
+
 void dvc100_asm_packet(dvc100_assembler_t *a, const uint8_t *p, size_t len)
 {
     if (len >= 4 && p[0] == 0x88 && p[1] == 0x88 && p[2] == 0x88 && p[3] == 0x88) {
@@ -1491,7 +1509,11 @@ static void LIBUSB_CALL iso_cb(struct libusb_transfer *xfer)
     if (xfer->status == LIBUSB_TRANSFER_COMPLETED) {
         for (int i = 0; i < xfer->num_iso_packets; i++) {
             struct libusb_iso_packet_descriptor *pd = &xfer->iso_packet_desc[i];
-            if (pd->status != LIBUSB_TRANSFER_COMPLETED || !pd->actual_length) continue;
+            if (pd->status != LIBUSB_TRANSFER_COMPLETED) {
+                if (s->gap) s->gap(s->owner, pd->length);
+                continue;
+            }
+            if (!pd->actual_length) continue;
             s->packet(s->owner, libusb_get_iso_packet_buffer_simple(xfer, (unsigned)i), pd->actual_length);
         }
     } else if (xfer->status != LIBUSB_TRANSFER_CANCELLED) {
@@ -1582,6 +1604,11 @@ static void video_packet(dvc100_t *dev, const uint8_t *p, size_t len)
                 (unsigned long long)hdr);
     }
     dvc100_asm_packet(&dev->as, p, len);
+}
+
+static void video_gap(dvc100_t *dev, size_t len)
+{
+    dvc100_asm_gap(&dev->as, len);
 }
 
 int dvc100_start(dvc100_t *dev, dvc100_frame_cb cb, void *user)

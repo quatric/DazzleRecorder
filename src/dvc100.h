@@ -121,6 +121,7 @@ typedef struct {
 int dvc100_asm_init(dvc100_assembler_t *a, int width, int height, dvc100_frame_cb cb, void *user);
 void dvc100_asm_free(dvc100_assembler_t *a);
 void dvc100_asm_packet(dvc100_assembler_t *a, const uint8_t *p, size_t len);
+void dvc100_asm_gap(dvc100_assembler_t *a, size_t len);
 
 #ifdef __cplusplus
 }
