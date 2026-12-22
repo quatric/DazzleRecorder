@@ -138,6 +138,11 @@ The GUI (Cocoa on macOS, Win32 on Windows, Xlib on Linux) shows a 4:3 live previ
   `.mp4` with x264 and AAC audio, better for keeping on a computer or sharing; **Lossless** writes a `.mkv`
   with FFV1 video and uncompressed audio that keeps every pixel of the capture exactly (about 90 Mbit/s, roughly
   40 GB an hour), for editing or archiving. On Windows and Linux all three are in the Quality list.
+* **Size** (H.264 only; in the Mac window's Size list, **File ▸ Upscale H.264 Recordings** on Windows and older
+  Macs, the Size button under Advanced on Linux): record at the capture size, or scaled up to 720p, 1080p, 4K or a
+  custom WIDTHxHEIGHT. A preset follows the picture's shape (960x720 for 4:3, 1280x720 for widescreen); a custom
+  size gets black bars where the shape differs. Upscaled recordings are always deinterlaced. 4K needs a fast
+  computer. On Linux, type a custom size into `settings.ini` as `upscale=1280x960`.
 * **Quality**: MPEG-2 at 6, 8 or 9.5 Mbit/s video (DVD-legal) with 224 kbit/s MP2 stereo audio, or H.264 at
   x264 constant quality 23, 20 or 17 (lower is better) or at a bitrate of 2, 4, 6, 8, 10, 15, 20 or 30 Mbit/s with
   192 kbit/s AAC.
@@ -194,7 +199,7 @@ build/dvc100-capture --audio-only -a tape.wav
 ```
 
 Options: `-x FILE.mp4` (H.264 instead of MPEG-2), `-q CRF` (H.264 quality, default 20; `-b KBPS` with `-x` sets an
-H.264 bitrate instead), `--lossless FILE.mkv` (lossless FFV1), `--dv FILE.mov`
+H.264 bitrate instead), `--upscale SIZE` (with `-x`: 720p, 1080p, 4k or WIDTHxHEIGHT), `--lossless FILE.mkv` (lossless FFV1), `--dv FILE.mov`
 (DV, light on old CPUs), `-w` (flag the recording 16:9), `-i composite|svideo`, `-n auto|ntsc|pal`, `-f y4m|yuyv`, `-o FILE`,
 `-c FRAMES`, `-t SECONDS`, `-m FILE.mpg`, `-d`, `-b KBPS`, `-a FILE.wav`, `--audio-only`, `--brightness/--contrast/--saturation/--hue 0..255`, `--line21` (keep line 21 in the picture), `--cc` (decode closed captions and XDS to a live log on stderr; works with or without a recording), `-v`/`-vv`
 for register traces.

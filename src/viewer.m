@@ -15,6 +15,8 @@
 #include <pthread.h>
 
 #include "cc608.h"
+#include "deint.h"
+#include "upscale.h"
 #include "updater.h"
 #include "dvc100.h"
 #include "monitor_ring.h"
@@ -484,7 +486,7 @@ static volatile int g_peak[2];
     NSTextView *_ccText;
     NSDateFormatter *_ccTime;
 
-    NSPopUpButton *_inputPopup, *_formatPopup, *_qualityPopup, *_audioPopup;
+    NSPopUpButton *_inputPopup, *_formatPopup, *_qualityPopup, *_sizePopup, *_audioPopup;
     NSComboBox *_stopAfterPopup;
     int _stopAfterMin; /* minutes, 0 = no limit */
     NSSlider *_volumeSlider;
@@ -552,16 +554,11 @@ static void audio_cb(const int16_t *s, int frames, void *user)
     size_t dstride = CVPixelBufferGetBytesPerRow(pb), sstride = (size_t)f->width * 2;
     const int deint = __atomic_load_n(&_deinterlace, __ATOMIC_RELAXED);
     for (int y = 0; y < f->height; y++) {
-        const uint8_t *src = f->data + (size_t)y * sstride;
         uint8_t *d = dst + (size_t)y * dstride;
-        if (deint && y + 1 < f->height) {
-            /* preview only: line blend, cheap and removes combing on motion */
-            const uint8_t *next = src + sstride;
-            for (size_t i = 0; i < sstride; i++)
-                d[i] = (uint8_t)((src[i] + next[i] + 1) >> 1);
-        } else {
-            memcpy(d, src, sstride);
-        }
+        if (deint)
+            deint_line(d, f->data, sstride, y, f->height);
+        else
+            memcpy(d, f->data + (size_t)y * sstride, sstride);
     }
     CVPixelBufferUnlockBaseAddress(pb, 0);
 
@@ -809,6 +806,12 @@ static void audio_cb(const int16_t *s, int frames, void *user)
     _qualityPopup.target = self;
     _qualityPopup.action = @selector(qualityChanged:);
 
+    _sizePopup = [NSPopUpButton new];
+    [self fillSizePopup];
+    _sizePopup.target = self;
+    _sizePopup.action = @selector(sizeChanged:);
+    _sizePopup.toolTip = @"H.264 only: scale the recording up. An upscaled recording is always deinterlaced.";
+
     _folderButton = make_button(@"", self, @selector(chooseFolder:), NO);
     _folderButton.bezelStyle = NSBezelStyleRounded;
     set_symbol(_folderButton, @"folder", @"Folder");
@@ -817,11 +820,13 @@ static void audio_cb(const int16_t *s, int frames, void *user)
 
     /* short rows rather than two long ones, so the window can be narrow */
     Box *row1 = stack(@[
-        [self label:@"Input"], _inputPopup, [self label:@"Format"], _formatPopup, [self label:@"Quality"], _qualityPopup
+        [self label:@"Input"], _inputPopup, [self label:@"Format"], _formatPopup, [self label:@"Quality"], _qualityPopup,
+        [self label:@"Size"], _sizePopup
     ]);
     row1.spacing = 8;
     [row1 setGap:16 afterView:_inputPopup];
     [row1 setGap:16 afterView:_formatPopup];
+    [row1 setGap:16 afterView:_qualityPopup];
 
     /* row 2: record button, time, meters, monitor */
     _recordButton = make_button(@"Record", self, @selector(toggleRecord:), NO);
@@ -1268,6 +1273,50 @@ static int custom_kbps(BOOL h264)
 {
     [NSUserDefaults.standardUserDefaults setInteger:_formatPopup.indexOfSelectedItem forKey:@"format"];
     [self fillQualityPopup];
+    [self fillSizePopup];
+}
+
+/* The upscaling choices; only H.264 has them. */
+- (void)fillSizePopup
+{
+    NSString *spec = [NSUserDefaults.standardUserDefaults stringForKey:@"upscale"] ?: @"";
+    int choice = upscale_choice(spec.UTF8String);
+    [_sizePopup removeAllItems];
+    for (int i = 0; i < UPSCALE_CHOICES; i++)
+        [_sizePopup addItemWithTitle:@(upscale_choice_names[i])];
+    if (choice == UPSCALE_CUSTOM)
+        [_sizePopup itemAtIndex:choice].title = [NSString stringWithFormat:@"Custom (%@)...", spec];
+    [_sizePopup selectItemAtIndex:choice];
+    _sizePopup.enabled = _formatPopup.indexOfSelectedItem == 1 && !_rec;
+    [_bar refit];
+}
+
+- (void)sizeChanged:(id)sender
+{
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    NSInteger choice = _sizePopup.indexOfSelectedItem;
+    if (choice != UPSCALE_CUSTOM) {
+        [ud setObject:@(upscale_choice_specs[choice]) forKey:@"upscale"];
+    } else {
+        NSAlert *a = [NSAlert new];
+        a.messageText = @"Custom recording size";
+        a.informativeText = @"WIDTHxHEIGHT, from 160x120 to 7680x4320. Black bars fill what the picture does not.";
+        NSTextField *f = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 160, 24)];
+        NSString *old = [ud stringForKey:@"upscale"] ?: @"";
+        f.stringValue = upscale_choice(old.UTF8String) == UPSCALE_CUSTOM ? old : @"1280x960";
+        a.accessoryView = f;
+        [a addButtonWithTitle:@"OK"];
+        [a addButtonWithTitle:@"Cancel"];
+        a.window.initialFirstResponder = f;
+        if ([a runModal] == NSAlertFirstButtonReturn) {
+            upscale_t u;
+            if (upscale_parse(f.stringValue.UTF8String, 4, 3, &u) == 1)
+                [ud setObject:f.stringValue forKey:@"upscale"];
+            else
+                NSBeep();
+        }
+    }
+    [self fillSizePopup];
 }
 
 - (void)qualityChanged:(id)sender
@@ -1430,7 +1479,9 @@ static int custom_kbps(BOOL h264)
         .video_kbps = custom ? custom_kbps(NO) : kMpegKbps[mq],
         .audio_kbps = 224,
         .audio_rate = g_audio_rate,
+        .upscale = [[NSUserDefaults.standardUserDefaults stringForKey:@"upscale"] ?: @"" UTF8String],
     };
+    BOOL upscaled = codec == REC_H264 && upscale_choice(o.upscale) != 0;
     char err[256] = "";
     recorder_t *rec = rec_open(path.fileSystemRepresentation, &o, err, sizeof(err));
     if (!rec) {
@@ -1446,16 +1497,16 @@ static int custom_kbps(BOOL h264)
     pthread_mutex_unlock(&_recLock);
     _recPath = path;
     _recStart = NSDate.date;
-    _recDeinterlaced = o.deinterlace;
+    _recDeinterlaced = o.deinterlace || upscaled;
 
     _recordButton.title = @"Stop";
 
     [_bar refit];
     set_symbol(_recordButton, @"stop.circle.fill", nil);
     _deintCheck.enabled = _palCheck.enabled = _wideCheck.enabled = _formatPopup.enabled = _qualityPopup.enabled = _folderButton.enabled =
-        _audioPopup.enabled = NO;
+        _audioPopup.enabled = _sizePopup.enabled = NO;
     _preview.badge.hidden = NO;
-    [self setStatus:[NSString stringWithFormat:@"Recording %@ %@ to %@", o.deinterlace ? @"deinterlaced" : @"interlaced",
+    [self setStatus:[NSString stringWithFormat:@"Recording %@ %@ to %@", o.deinterlace || upscaled ? @"deinterlaced" : @"interlaced",
                                                codec == REC_H264 ? @"H.264" : codec == REC_LOSSLESS || codec == REC_UTVIDEO ? @"lossless" : @"MPEG-2", name]];
 }
 
@@ -1483,6 +1534,7 @@ static int custom_kbps(BOOL h264)
             self->_deintCheck.enabled = self->_palCheck.enabled = self->_wideCheck.enabled = self->_formatPopup.enabled =
                 self->_qualityPopup.enabled = self->_folderButton.enabled = self->_audioPopup.enabled = YES;
             self->_preview.badge.hidden = YES;
+            [self fillSizePopup];
             if (r == 0) {
                 [self setStatus:[@"Saved " stringByAppendingString:path.lastPathComponent]];
                 [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ [NSURL fileURLWithPath:path] ]];

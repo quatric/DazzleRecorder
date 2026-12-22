@@ -7,6 +7,7 @@
  */
 #define _GNU_SOURCE
 #include "app_core.h"
+#include "upscale.h"
 #include "updater.h"
 
 #include <dlfcn.h>
@@ -172,6 +173,7 @@ enum {
     B_PICDN,
     B_PICUP,
     B_PICRESET,
+    B_UPSCALE,
     B_COUNT
 };
 static const char *const pic_names[5] = {"Brightness", "Contrast", "Hue", "Saturation", "Sharpness"};
@@ -317,7 +319,13 @@ static void toggle_record(void)
         return;
     }
     const char *fmt = G.quality == 14 || G.quality == 16 ? "lossless" : G.quality >= 3 ? "H.264" : "MPEG-2";
-    snprintf(msg, sizeof(msg), "Recording %s %s to %s", G.deint ? "deinterlaced" : "interlaced", fmt, base_name(path));
+    char spec[32];
+    app_setting_str("upscale", spec, sizeof(spec), "");
+    if (G.quality >= 3 && G.quality != 14 && G.quality != 16 && upscale_choice(spec))
+        snprintf(msg, sizeof(msg), "Recording %s H.264 to %s", spec, base_name(path));
+    else
+        snprintf(msg, sizeof(msg), "Recording %s %s to %s", G.deint ? "deinterlaced" : "interlaced", fmt,
+                 base_name(path));
     set_status(msg);
 }
 
@@ -424,6 +432,12 @@ static void press(int b)
         G.quality = (G.quality + 1) % APP_QUALITIES;
         app_set_setting_int("quality", G.quality);
         break;
+    case B_UPSCALE: { /* original, 720p, 1080p, 4K; a custom size is set in settings.ini */
+        char spec[32];
+        if (rec) break;
+        app_setting_str("upscale", spec, sizeof(spec), "");
+        app_set_setting_str("upscale", upscale_choice_specs[(upscale_choice(spec) + 1) % UPSCALE_CUSTOM]);
+    } break;
     case B_FOLDER:
         if (!rec) choose_folder();
         break;
@@ -636,18 +650,24 @@ static void draw_bar(void)
             button(d, B_PICDN, sx + 182, 36, 28, "-", 0, 1);
             button(d, B_PICUP, sx + 216, 36, 28, "+", 0, 1);
             button(d, B_PICRESET, sx + 250, 36, 56, "Reset", 0, 1);
-            G.btn[B_LINE21].w = G.btn[B_CC].w = G.btn[B_RCSNAP].w = 0;
+            G.btn[B_LINE21].w = G.btn[B_CC].w = G.btn[B_RCSNAP].w = G.btn[B_UPSCALE].w = 0;
             sx += 312;
         } else {
             button(d, B_LINE21, sx, 36, 76, "Line 21", G.line21 || G.cc, !G.cc);
             button(d, B_CC, sx + 82, 36, 84, "Captions", G.cc, 1);
             button(d, B_RCSNAP, sx + 172, 36, 100, G.rcsnap ? "RClick: snap" : "RClick: off", G.rcsnap, 1);
             button(d, B_PICMODE, sx + 278, 36, 84, "Picture >", 0, 1);
+            {
+                char spec[32], label[48];
+                app_setting_str("upscale", spec, sizeof(spec), "");
+                snprintf(label, sizeof(label), "Size: %s", upscale_choice(spec) ? spec : "original");
+                button(d, B_UPSCALE, sx + 368, 36, 104, label, upscale_choice(spec) != 0, !rec);
+            }
             G.btn[B_PICSEL].w = G.btn[B_PICDN].w = G.btn[B_PICUP].w = G.btn[B_PICRESET].w = 0;
-            sx += 368;
+            sx += 478;
         }
     } else { /* hidden: nothing to click */
-        G.btn[B_LINE21].w = G.btn[B_CC].w = G.btn[B_RCSNAP].w = G.btn[B_PICMODE].w = 0;
+        G.btn[B_LINE21].w = G.btn[B_CC].w = G.btn[B_RCSNAP].w = G.btn[B_PICMODE].w = G.btn[B_UPSCALE].w = 0;
         G.btn[B_PICSEL].w = G.btn[B_PICDN].w = G.btn[B_PICUP].w = G.btn[B_PICRESET].w = 0;
     }
     snprintf(buf, sizeof(buf), "%s", G.status);

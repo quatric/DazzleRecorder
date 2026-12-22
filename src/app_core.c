@@ -1,6 +1,7 @@
 /* DazzleRecorder engine for the Windows and Linux GUIs; see app_core.h. */
 #include "app_core.h"
 #include "cc608.h"
+#include "deint.h"
 #include "recorder.h"
 #include "sysaudio.h"
 #include "monitor_ring.h"
@@ -118,26 +119,20 @@ static void frame_cb(const dvc100_frame_t *f, void *user)
 
     if (!__atomic_load_n(&a->preview, __ATOMIC_RELAXED)) return;
     const size_t stride = (size_t)f->width * 2;
-    const int deint = __atomic_load_n(&a->deinterlace, __ATOMIC_RELAXED);
+    const int deint = __atomic_load_n(&a->deinterlace, __ATOMIC_ACQUIRE);
     if (__atomic_load_n(&a->yuyv, __ATOMIC_ACQUIRE)) {
         uint8_t *d = (uint8_t *)a->spare;
         for (int y = 0; y < f->height; y++, d += stride) {
-            const uint8_t *s = f->data + (size_t)y * stride;
-            if (deint && y + 1 < f->height) {
-                for (size_t i = 0; i < stride; i++)
-                    d[i] = (uint8_t)((s[i] + s[i + stride] + 1) >> 1);
-            } else {
-                memcpy(d, s, stride);
-            }
+            if (deint)
+                deint_line(d, f->data, stride, y, f->height);
+            else
+                memcpy(d, f->data + (size_t)y * stride, stride);
         }
     } else
         for (int y = 0; y < f->height; y++) {
             const uint8_t *s = f->data + (size_t)y * stride;
-            if (deint && y + 1 < f->height) {
-                /* preview only: line blend, cheap and removes combing on motion */
-                const uint8_t *n = s + stride;
-                for (size_t i = 0; i < stride; i++)
-                    a->blend[i] = (uint8_t)((s[i] + n[i] + 1) >> 1);
+            if (deint) {
+                deint_line(a->blend, f->data, stride, y, f->height);
                 s = a->blend;
             }
             uint32_t *d = a->spare + (size_t)y * f->width;
@@ -758,6 +753,9 @@ int app_record_start_codec(app_t *a, const char *folder, int codec, int level, i
         .audio_kbps = 224,
         .audio_rate = a->audio_rate,
     };
+    char upscale[32];
+    app_setting_str("upscale", upscale, sizeof(upscale), "");
+    o.upscale = upscale;
     recorder_t *rec = rec_open(path, &o, err, errlen);
     if (!rec) return -1;
     pthread_mutex_lock(&a->rec_lock);

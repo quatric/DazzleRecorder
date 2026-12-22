@@ -30,7 +30,7 @@ void app_set_input(app_t *a, dvc100_input_t input);
  * (128, sharpness 0). Applied to the hardware at once, so recordings carry them too. */
 void app_set_picture(app_t *a, int i, int v);
 int app_get_picture(app_t *a, int i);
-void app_set_deinterlace(app_t *a, int on); /* preview line blend; recording uses yadif */
+void app_set_deinterlace(app_t *a, int on); /* preview: see deint.h; recording uses yadif */
 /* Preview off skips converting frames for display: less CPU, recording unaffected. app_get_frame then
  * returns nothing new. Snapshots need it on. Default on. */
 void app_set_preview(app_t *a, int on);

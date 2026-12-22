@@ -122,6 +122,9 @@ app: $(BUILD)/dazzle-capture-app resources/Info.plist resources/AppIcon.icns $(i
 $(BUILD)/test_assembler: tests/test_assembler.c src/dvc100.c src/dvc170.c src/mjpeg.c src/go7007.c src/go7007_fw.c src/sysaudio.c src/audio_coreaudio.c $(LIBUSB)
 	$(CC) $(CFLAGS) -I$(V) $^ $(SYSLIBS) -o $@
 
+$(BUILD)/test_upscale: tests/test_upscale.c src/upscale.h src/deint.h | $(BUILD)
+	$(CC) $(CFLAGS) -o $@ tests/test_upscale.c
+
 $(BUILD)/test_cc608: tests/test_cc608.c src/cc608.c | $(BUILD)
 	$(CC) $(CFLAGS) $^ -lm -o $@
 
@@ -132,12 +135,13 @@ $(BUILD)/test_crashreport: tests/test_crashreport.c src/crashreport.h | $(BUILD)
 	$(CC) $(CFLAGS) $< -o $@
 test-crashreport: $(BUILD)/test_crashreport
 	$(BUILD)/test_crashreport
-test: $(BUILD)/test_assembler $(BUILD)/test_cc608 $(BUILD)/test_updater $(BUILD)/test_go7007 $(BUILD)/test_mjpeg
+test: $(BUILD)/test_assembler $(BUILD)/test_cc608 $(BUILD)/test_updater $(BUILD)/test_go7007 $(BUILD)/test_mjpeg $(BUILD)/test_upscale
 	$(BUILD)/test_assembler
 	$(BUILD)/test_cc608
 	$(BUILD)/test_updater
 	$(BUILD)/test_go7007
 	$(BUILD)/test_mjpeg tests/data
+	$(BUILD)/test_upscale
 
 install: all
 	install -d $(PREFIX)/bin

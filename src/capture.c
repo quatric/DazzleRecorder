@@ -128,7 +128,7 @@ static void mpeg_audio(const int16_t *s, int frames, void *user)
 }
 
 static int record_encoded(dvc100_t *dev, rec_codec_t codec, const char *path, int w, int h, int pal, int deinterlace,
-                          int widescreen, int kbps, int crf, long count)
+                          int widescreen, int kbps, int crf, const char *upscale, long count)
 {
     int rate = 48000;
     recorder_opts_t o = {.codec = codec,
@@ -140,7 +140,8 @@ static int record_encoded(dvc100_t *dev, rec_codec_t codec, const char *path, in
                          .video_kbps = kbps,
                          .crf = crf,
                          .audio_rate = rate,
-                         .h264_kbps = codec == REC_H264 ? kbps : 0};
+                         .h264_kbps = codec == REC_H264 ? kbps : 0,
+                         .upscale = upscale};
     char err[256];
     recorder_t *rec = rec_open(path, &o, err, sizeof(err));
     if (!rec) {
@@ -193,6 +194,7 @@ static void usage(const char *argv0)
         "  -w, --widescreen               flag the recording 16:9 (default: 4:3)\n"
         "  -b, --bitrate KBPS             MPEG-2 video bitrate (default 8000), or H.264 average bitrate instead of -q\n"
         "  -q, --crf N                    H.264 constant quality, lower is better (default 20)\n"
+        "      --upscale SIZE             H.264: scale up to 720p, 1080p, 4k or WIDTHxHEIGHT (deinterlaces)\n"
         "  -a, --audio FILE.wav           also record the audio input (48 kHz stereo)\n"
         "      --audio-only               record audio only (with -a), until Ctrl-C or -t\n"
         "  -t, --time SECONDS             stop after this many seconds\n"
@@ -216,6 +218,7 @@ int main(int argc, char **argv)
     long count = -1;
     const char *outpath = "-", *audiopath = NULL;
     int audio_only = 0, deinterlace = 0, widescreen = 0, kbps = 0, crf = 0;
+    const char *upscale = NULL;
     const char *mpegpath = NULL;
     rec_codec_t codec = REC_MPEG2;
     double seconds = 0;
@@ -223,6 +226,7 @@ int main(int argc, char **argv)
     int line21 = 0, cc = 0;
 
     enum {
+        OPT_UPSCALE,
         OPT_AUDIO_ONLY = 999,
         OPT_INFO = 1000,
         OPT_BRI,
@@ -246,6 +250,7 @@ int main(int argc, char **argv)
         {"dv", required_argument, NULL, OPT_DV},
         {"lossless", required_argument, NULL, OPT_LOSSLESS},
         {"crf", required_argument, NULL, 'q'},
+        {"upscale", required_argument, NULL, OPT_UPSCALE},
         {"deinterlace", no_argument, NULL, 'd'},
         {"widescreen", no_argument, NULL, 'w'},
         {"bitrate", required_argument, NULL, 'b'},
@@ -316,6 +321,9 @@ int main(int argc, char **argv)
             break;
         case 'd':
             deinterlace = 1;
+            break;
+        case OPT_UPSCALE:
+            upscale = optarg;
             break;
         case 'w':
             widescreen = 1;
@@ -416,7 +424,14 @@ int main(int argc, char **argv)
         if (pthread_create(&timer, NULL, stop_timer, &seconds) == 0) pthread_detach(timer);
     }
 
-    if (mpegpath) return record_encoded(dev, codec, mpegpath, w, h, pal, deinterlace, widescreen, kbps, crf, count);
+    if (upscale && (!mpegpath || codec != REC_H264)) {
+        fprintf(stderr, "%s: --upscale needs --h264\n", argv[0]);
+        dvc100_close(dev);
+        return 2;
+    }
+
+    if (mpegpath)
+        return record_encoded(dev, codec, mpegpath, w, h, pal, deinterlace, widescreen, kbps, crf, upscale, count);
 
     wav_t wav = {.f = NULL};
     pthread_mutex_init(&wav.lock, NULL);

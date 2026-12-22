@@ -32,15 +32,16 @@ const char *rec_extension(rec_codec_t codec);
 
 typedef struct {
     rec_codec_t codec;
-    int width, height; /* 720x480 or 720x576 */
-    int pal;           /* 25 fps instead of 29.97 */
-    int deinterlace;   /* 1 = yadif, encode progressive; 0 = keep interlaced */
-    int widescreen;    /* 1 = flag the picture as 16:9 instead of 4:3 */
-    int video_kbps;    /* MPEG-2: 0 = 8000 */
-    int crf;           /* H.264: x264 constant quality, 0 = 20 (ignored when h264_kbps is set) */
-    int h264_kbps;     /* H.264: average video bitrate in kbit/s instead of constant quality, 0 = use crf */
-    int audio_kbps;    /* 0 = 224 */
-    int audio_rate;    /* 0 = 48000 */
+    int width, height;   /* 720x480 or 720x576 */
+    int pal;             /* 25 fps instead of 29.97 */
+    int deinterlace;     /* 1 = yadif, encode progressive; 0 = keep interlaced */
+    int widescreen;      /* 1 = flag the picture as 16:9 instead of 4:3 */
+    int video_kbps;      /* MPEG-2: 0 = 8000 */
+    int crf;             /* H.264: x264 constant quality, 0 = 20 (ignored when h264_kbps is set) */
+    int h264_kbps;       /* H.264: average video bitrate in kbit/s instead of constant quality, 0 = use crf */
+    int audio_kbps;      /* 0 = 224 */
+    int audio_rate;      /* 0 = 48000 */
+    const char *upscale; /* H.264: size of the file, see upscale.h; NULL or "" = capture size */
 } recorder_opts_t;
 
 /* Returns NULL and fills err (if given) on failure. */

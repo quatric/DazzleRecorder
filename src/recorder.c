@@ -8,6 +8,7 @@
  * the whole recording.
  */
 #include "recorder.h"
+#include "upscale.h"
 
 #include <errno.h>
 #include <pthread.h>
@@ -565,6 +566,19 @@ recorder_t *rec_open(const char *path, const recorder_opts_t *opts, char *err, i
     if (!r->o.video_kbps) r->o.video_kbps = 8000;
     if (!r->o.audio_kbps) r->o.audio_kbps = 224;
     if (!r->o.audio_rate) r->o.audio_rate = 48000;
+    /* a scaled picture cannot stay interlaced: the fields would be smeared into each other */
+    upscale_t up;
+    int upscaled = r->o.codec == REC_H264
+                       ? upscale_parse(r->o.upscale, r->o.widescreen ? 16 : 4, r->o.widescreen ? 9 : 3, &up)
+                       : 0;
+    r->o.upscale = NULL; /* the caller's string is not kept */
+    if (upscaled < 0) {
+        set_err(err, errlen, "The upscaling size is not valid (use 720p, 1080p, 4k or WIDTHxHEIGHT up to 7680x4320)");
+        free(r);
+        return NULL;
+    }
+    if (upscaled) r->o.deinterlace = 1;
+    char vfilter[320];
     r->frame_bytes = (size_t)r->o.width * r->o.height * 2;
     r->vfd = r->afd = NO_PIPE;
     char audio_in[128];
@@ -633,7 +647,19 @@ recorder_t *rec_open(const char *path, const recorder_opts_t *opts, char *err, i
     A("1:a");
     switch (r->o.codec) {
     case REC_H264:
-        if (r->o.deinterlace) {
+        if (upscaled) {
+            char scale[256];
+            upscale_filter(&up, scale, sizeof(scale));
+            snprintf(vfilter, sizeof(vfilter), "yadif=mode=send_field:parity=tff,%s,format=yuv420p", scale);
+            A("-vf");
+            A(vfilter);
+            A("-r");
+            A(fieldrate);
+            if (upscale_is_hd(&up)) {
+                A("-colorspace");
+                A("bt709");
+            }
+        } else if (r->o.deinterlace) {
             A("-vf");
             A("yadif=mode=send_field:parity=tff,format=yuv420p");
             A("-r");
@@ -651,7 +677,7 @@ recorder_t *rec_open(const char *path, const recorder_opts_t *opts, char *err, i
         A("-c:v");
         A("libx264");
         A("-preset");
-        A(preset && *preset ? preset : "medium");
+        A(preset && *preset ? preset : upscaled ? upscale_x264_preset(&up) : "medium");
         if (r->o.h264_kbps > 0) {
             /* a target bitrate: average it, with a peak of twice that and a two-second buffer */
             snprintf(h264k, sizeof(h264k), "%dk", r->o.h264_kbps);
@@ -669,8 +695,10 @@ recorder_t *rec_open(const char *path, const recorder_opts_t *opts, char *err, i
         }
         A("-g");
         A(keyint);
-        A("-aspect");
-        A(aspect);
+        if (!upscaled) { /* upscaled pictures have square pixels, which says the shape by itself */
+            A("-aspect");
+            A(aspect);
+        }
         A("-c:a");
         A("aac");
         A("-b:a");

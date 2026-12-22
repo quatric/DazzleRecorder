@@ -52,7 +52,7 @@ FEATURES="--disable-everything --disable-autodetect --disable-doc --disable-debu
   --enable-decoder=rawvideo,pcm_s16le,pcm_s16be
   --enable-encoder=mpeg2video,mp2,aac,dvvideo,ffv1,utvideo,pcm_s16be,pcm_s16le
   --enable-muxer=mpeg2dvd,mp4,mov,matroska
-  --enable-filter=yadif,setfield,fieldorder,scale,format,null,anull,aformat,aresample"
+  --enable-filter=yadif,setfield,fieldorder,scale,pad,setsar,format,null,anull,aformat,aresample"
 
 # x264 for each target: X264_HOST is its --host, X264_ENV its compiler settings
 X264_FLAGS=
