@@ -20,6 +20,7 @@
 #include <string.h>
 
 #include "app_core.h"
+#import "picshift_mac.h"
 #include "updater.h"
 #include "recorder.h"
 
@@ -497,6 +498,11 @@ static float place_row(NSArray *views, float x, float y, float h, float gap)
     [[adv addItemWithTitle:@"Reset Picture" action:@selector(resetPicture:) keyEquivalent:@""] setTarget:self];
 }
 
+- (void)nudgePicture:(id)sender
+{
+    app_move_picture(g_app, (int)[sender tag]);
+}
+
 - (void)buildMenu
 {
     NSMenu *bar = [[[NSMenu alloc] initWithTitle:@""] autorelease];
@@ -532,6 +538,7 @@ static float place_row(NSArray *views, float x, float y, float h, float gap)
     [[adv addItemWithTitle:@"Show Caption Log" action:@selector(showCaptionLog:) keyEquivalent:@"l"] setTarget:self];
     [[adv addItemWithTitle:@"Clear Caption Log" action:@selector(clearCaptionLog:) keyEquivalent:@"k"] setTarget:self];
     [self addPictureSlidersTo:adv];
+    picshift_add_menu(adv, self);
     [advItem setSubmenu:adv];
     [bar addItem:advItem];
 

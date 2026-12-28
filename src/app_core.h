@@ -42,6 +42,9 @@ void app_set_show_line21(app_t *a, int on);
 void app_set_captions(app_t *a, int on);
 int app_captions(app_t *a);
 int app_caption_read(app_t *a, uint64_t *cursor, char *line, int len);
+/* Picture position (picshift.h): a PICSHIFT_* direction moves it one step or centres it; recordings, preview and
+ * snapshots follow at once, and it is remembered. */
+void app_move_picture(app_t *a, int dir);
 void app_set_widescreen(app_t *a, int on);        /* 16:9 instead of 4:3 for recordings and snapshots */
 void app_set_monitor(app_t *a, int on);           /* play the input through the speakers */
 void app_set_audio_source(app_t *a, int line_in); /* 0 = the capture box, 1 = the computer's Line In */

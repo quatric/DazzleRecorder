@@ -121,6 +121,10 @@ The GUI (Cocoa on macOS, Win32 on Windows, Xlib on Linux) shows a 4:3 live previ
   uses ffmpeg's yadif at the full field rate (59.94 or 50 fps, so motion stays smooth; DV stays at 29.97/25 as the format requires) and suits computer playback and editing.
 * **Advanced menu** (Mac and Windows; on Linux the **Advanced >** button) holds the options below, which most people never need:
   **Show Line 21**, **Decode Captions**, **Show Caption Log** and **Clear Caption Log** (empties the log window).
+* **Picture Position** (Advanced menu): knock the picture up, down, left or right when a tape sits off-centre.
+  ⌘⌥ and the arrow keys on macOS (⌘⌥0 centres), Ctrl+Shift+arrows on Windows and Ctrl+arrows on Linux
+  (Ctrl+0 centres). Recordings, preview and snapshots move together, and the setting is remembered. The command
+  line recorder takes `--shift X,Y`.
 * **Picture sliders**: brightness, contrast, hue, saturation and sharpness, and **Reset Picture**. They change the capture
   hardware live, so recordings carry them too, and they are remembered. On Windows they are in **Picture Adjustments**, on
   Linux behind **Picture >** in the Advanced strip (**-** and **+** step the chosen control).

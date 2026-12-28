@@ -6,6 +6,7 @@
  *   dvc100-capture -c 300 -o clip.y4m
  */
 #include "cc608.h"
+#include "picshift.h"
 #include "dvc100.h"
 #include "recorder.h"
 
@@ -36,6 +37,8 @@ typedef struct {
 } frame_queue_t;
 
 static volatile sig_atomic_t g_stop;
+static int g_shift_x, g_shift_y; /* --shift */
+static uint8_t *g_shifted;
 static cc608_t *g_cc; /* --cc: the caption decoder, fed every frame */
 
 static void cc_log(const char *line, void *user)
@@ -72,6 +75,7 @@ static void on_frame(const dvc100_frame_t *f, void *user)
     } else {
         int idx = (q->head + q->count) % QUEUE_LEN;
         memcpy(q->slots[idx], f->data, (size_t)f->width * f->height * 2);
+        picshift_yuyv(q->slots[idx], f->width, f->height, g_shift_x, g_shift_y);
         q->count++;
         pthread_cond_signal(&q->cond);
     }
@@ -120,7 +124,7 @@ static void write_y4m_frame(FILE *out, const uint8_t *yuyv, int w, int h, uint8_
 static void mpeg_frame(const dvc100_frame_t *f, void *user)
 {
     if (g_cc) cc608_frame(g_cc, f->data, f->width, f->height, f->top_field_first);
-    rec_video(user, f->data);
+    rec_video(user, picshift_yuyv_copy(&g_shifted, f->data, f->width, f->height, g_shift_x, g_shift_y));
 }
 static void mpeg_audio(const int16_t *s, int frames, void *user)
 {
@@ -197,6 +201,8 @@ static void usage(const char *argv0)
         "      --audio-only               record audio only (with -a), until Ctrl-C or -t\n"
         "  -t, --time SECONDS             stop after this many seconds\n"
         "      --brightness/--contrast/--saturation/--hue 0..255 (128 = default)\n"
+        "      --shift X,Y                move the picture X pixels right and Y lines down (negative: left, up;\n"
+        "                                 even numbers, at most 32)\n"
         "      --line21                   keep line 21 in the picture (the picture sits a few lines lower)\n"
         "      --cc                       decode closed captions (CC1-4, T1-4) and XDS to a live log on stderr;\n"
         "                                 implies --line21 (the log works with or without a recording)\n"
@@ -232,7 +238,8 @@ int main(int argc, char **argv)
         OPT_DV,
         OPT_LOSSLESS,
         OPT_LINE21,
-        OPT_CC
+        OPT_CC,
+        OPT_SHIFT
     };
     static const struct option opts[] = {
         {"input", required_argument, NULL, 'i'},
@@ -258,6 +265,7 @@ int main(int argc, char **argv)
         {"saturation", required_argument, NULL, OPT_SAT},
         {"hue", required_argument, NULL, OPT_HUE},
         {"line21", no_argument, NULL, OPT_LINE21},
+        {"shift", required_argument, NULL, OPT_SHIFT},
         {"cc", no_argument, NULL, OPT_CC},
         {"help", no_argument, NULL, 'h'},
         {0},
@@ -313,6 +321,9 @@ int main(int argc, char **argv)
             break;
         case 'q':
             crf = atoi(optarg);
+            break;
+        case OPT_SHIFT:
+            if (sscanf(optarg, "%d,%d", &g_shift_x, &g_shift_y) != 2) return usage(argv[0]), 2;
             break;
         case 'd':
             deinterlace = 1;

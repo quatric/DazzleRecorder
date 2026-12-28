@@ -15,6 +15,7 @@
 #include <pthread.h>
 
 #include "cc608.h"
+#import "picshift_mac.h"
 #include "updater.h"
 #include "dvc100.h"
 #include "monitor_ring.h"
@@ -460,6 +461,8 @@ static volatile int g_peak[2];
     volatile int _deinterlace;
     volatile int _previewOn; /* 0: frames are not converted or shown (recording is unaffected) */
     int _widescreen;
+    int _shiftX, _shiftY; /* picture position, see picshift.h */
+    uint8_t *_shifted;
     NSLayoutConstraint *_aspectConstraint;
     id _engine; /* AVAudioEngine, 10.15 and later only */
     CVPixelBufferRef _lastFrame;
@@ -525,10 +528,12 @@ static void audio_cb(const int16_t *s, int frames, void *user)
     if (_cc)
         cc608_frame(_cc, f->data, f->width, f->height, f->top_field_first);
     pthread_mutex_unlock(&_ccLock);
+    /* after the captions, which need line 21 where the source put it */
+    const uint8_t *pic = picshift_yuyv_copy(&_shifted, f->data, f->width, f->height, _shiftX, _shiftY);
     pthread_mutex_lock(&_recLock);
     if (_rec)
     {
-        rec_video(_rec, f->data); /* full interlaced frame; ffmpeg deinterlaces properly */
+        rec_video(_rec, pic); /* full interlaced frame; ffmpeg deinterlaces properly */
         if (!_audioOK) {
             /* no audio input (microphone refused, device missing): feed 48 kHz silence so the file still
              * has an audio clock instead of ffmpeg waiting for audio that never comes */
@@ -550,7 +555,7 @@ static void audio_cb(const int16_t *s, int frames, void *user)
     size_t dstride = CVPixelBufferGetBytesPerRow(pb), sstride = (size_t)f->width * 2;
     const int deint = __atomic_load_n(&_deinterlace, __ATOMIC_RELAXED);
     for (int y = 0; y < f->height; y++) {
-        const uint8_t *src = f->data + (size_t)y * sstride;
+        const uint8_t *src = pic + (size_t)y * sstride;
         uint8_t *d = dst + (size_t)y * dstride;
         if (deint && y + 1 < f->height) {
             /* preview only: line blend, cheap and removes combing on motion */
@@ -982,6 +987,11 @@ static void audio_cb(const int16_t *s, int frames, void *user)
     [adv addItemWithTitle:@"Reset Picture" action:@selector(resetPicture:) keyEquivalent:@""];
 }
 
+- (void)nudgePicture:(id)sender
+{
+    picshift_menu_move(sender, &_shiftX, &_shiftY);
+}
+
 - (void)buildMenu
 {
     NSMenu *bar = [NSMenu new];
@@ -1021,6 +1031,8 @@ static void audio_cb(const int16_t *s, int frames, void *user)
     [adv addItemWithTitle:@"Show Caption Log" action:@selector(showCaptionLog:) keyEquivalent:@"l"];
     [adv addItemWithTitle:@"Clear Caption Log" action:@selector(clearCaptionLog:) keyEquivalent:@"k"];
     [self addPictureSlidersTo:adv];
+    picshift_load(&_shiftX, &_shiftY);
+    picshift_add_menu(adv, self);
     advItem.submenu = adv;
     NSApp.mainMenu = bar;
 }

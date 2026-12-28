@@ -20,6 +20,7 @@
 #include <string.h>
 
 #include "app_core.h"
+#include "picshift_win.h"
 #include "updater.h"
 
 enum {
@@ -49,6 +50,8 @@ enum {
     IDM_CCLOG,
     IDM_CCCLEAR,
     IDM_PICTURE,
+    IDM_SHIFT,
+    IDM_SHIFT_LAST = IDM_SHIFT + PICSHIFT_RIGHT,
     IDM_SNAPSHOT,
     IDM_RCLICK_SNAP,
     IDM_CHOOSE_FOLDER,
@@ -435,6 +438,7 @@ static void build_menu(void)
     AppendMenuW(adv, MF_STRING, IDM_CCCLEAR, L"&Clear Caption Log");
     AppendMenuW(adv, MF_SEPARATOR, 0, NULL);
     AppendMenuW(adv, MF_STRING, IDM_PICTURE, L"&Picture Adjustments\x2026");
+    picshift_add_menu(adv, IDM_SHIFT);
     G.menu = CreateMenu();
     AppendMenuW(G.menu, MF_POPUP, (UINT_PTR)file, L"&File");
     AppendMenuW(G.menu, MF_POPUP, (UINT_PTR)view, L"&View");
@@ -961,6 +965,13 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         case IDM_ESCAPE:
             if (G.fullscreen) toggle_fullscreen();
             return 0;
+        case IDM_SHIFT + PICSHIFT_CENTRE:
+        case IDM_SHIFT + PICSHIFT_UP:
+        case IDM_SHIFT + PICSHIFT_DOWN:
+        case IDM_SHIFT + PICSHIFT_LEFT:
+        case IDM_SHIFT + PICSHIFT_RIGHT:
+            app_move_picture(G.app, LOWORD(wp) - IDM_SHIFT);
+            return 0;
         case IDM_PICTURE:
             show_picture();
             break;
@@ -1170,8 +1181,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     ACCEL acc[] = {{FCONTROL | FVIRTKEY, 'R', IDM_RECORD},
                    {FCONTROL | FVIRTKEY, 'S', IDM_SNAPSHOT},
                    {FVIRTKEY, VK_F11, IDM_FULLSCREEN},
-                   {FVIRTKEY, VK_ESCAPE, IDM_ESCAPE}};
-    HACCEL accel = CreateAcceleratorTableW(acc, 4);
+                   {FVIRTKEY, VK_ESCAPE, IDM_ESCAPE},
+                   PICSHIFT_ACCELS(IDM_SHIFT)};
+    HACCEL accel = CreateAcceleratorTableW(acc, sizeof(acc) / sizeof(acc[0]));
 
     ShowWindow(G.wnd, show);
     upd_win_start(G.wnd, "DazzleRecorder");

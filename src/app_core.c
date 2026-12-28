@@ -4,6 +4,7 @@
 #include "recorder.h"
 #include "sysaudio.h"
 #include "monitor_ring.h"
+#include "picshift.h"
 
 #include <math.h>
 #include <pthread.h>
@@ -51,6 +52,8 @@ struct app {
     int w, h, pal;
     volatile int deinterlace;
     volatile int widescreen;
+    volatile int shift_x, shift_y;
+    uint8_t *shifted;
     volatile int stop_after; /* minutes, 0 = no limit */
     volatile int preview;    /* 0: frames are not converted for display (recording is unaffected) */
     int yuyv;                /* the preview keeps YUYV frames instead of RGB (app_set_preview_yuyv) */
@@ -100,9 +103,13 @@ static void frame_cb(const dvc100_frame_t *f, void *user)
     pthread_mutex_lock(&a->cc_lock);
     if (a->cc) cc608_frame(a->cc, f->data, f->width, f->height, f->top_field_first);
     pthread_mutex_unlock(&a->cc_lock);
+    /* after the captions, which need line 21 where the source put it */
+    const uint8_t *pic =
+        picshift_yuyv_copy(&a->shifted, f->data, f->width, f->height, __atomic_load_n(&a->shift_x, __ATOMIC_RELAXED),
+                           __atomic_load_n(&a->shift_y, __ATOMIC_RELAXED));
     pthread_mutex_lock(&a->rec_lock);
     if (a->rec) {
-        rec_video(a->rec, f->data); /* full interlaced frame; ffmpeg deinterlaces properly */
+        rec_video(a->rec, pic); /* full interlaced frame; ffmpeg deinterlaces properly */
         if (!a->audio_ok) {
             /* no audio input: feed 48 kHz silence so the recording still has its audio clock
              * (1920 samples per PAL frame, 1601.6 per NTSC frame) */
@@ -121,7 +128,7 @@ static void frame_cb(const dvc100_frame_t *f, void *user)
     if (__atomic_load_n(&a->yuyv, __ATOMIC_ACQUIRE)) {
         uint8_t *d = (uint8_t *)a->spare;
         for (int y = 0; y < f->height; y++, d += stride) {
-            const uint8_t *s = f->data + (size_t)y * stride;
+            const uint8_t *s = pic + (size_t)y * stride;
             if (deint && y + 1 < f->height) {
                 for (size_t i = 0; i < stride; i++)
                     d[i] = (uint8_t)((s[i] + s[i + stride] + 1) >> 1);
@@ -131,7 +138,7 @@ static void frame_cb(const dvc100_frame_t *f, void *user)
         }
     } else
         for (int y = 0; y < f->height; y++) {
-            const uint8_t *s = f->data + (size_t)y * stride;
+            const uint8_t *s = pic + (size_t)y * stride;
             if (deint && y + 1 < f->height) {
                 /* preview only: line blend, cheap and removes combing on motion */
                 const uint8_t *n = s + stride;
@@ -223,6 +230,16 @@ void app_peaks(app_t *a, double db[2])
         db[c] = p > 0 ? 20 * log10(p / 32768.0) : -60;
         if (db[c] < -60) db[c] = -60;
     }
+}
+
+void app_move_picture(app_t *a, int dir)
+{
+    int x = a->shift_x, y = a->shift_y;
+    picshift_nudge(dir, &x, &y);
+    __atomic_store_n(&a->shift_x, x, __ATOMIC_RELAXED);
+    __atomic_store_n(&a->shift_y, y, __ATOMIC_RELAXED);
+    app_set_setting_int("shift_x", x);
+    app_set_setting_int("shift_y", y);
 }
 
 void app_set_monitor(app_t *a, int on)
@@ -339,6 +356,8 @@ app_t *app_open(dvc100_input_t input, dvc100_norm_t norm, char *err, int errlen)
         app_close(a);
         return NULL;
     }
+    a->shift_x = picshift_clamp(app_setting_int("shift_x", 0));
+    a->shift_y = picshift_clamp(app_setting_int("shift_y", 0));
     sa_set_line_in(app_setting_int("line_in", 0));
     start_audio(a);
     return a;
@@ -362,6 +381,7 @@ void app_close(app_t *a)
     free(a->rgb);
     free(a->spare);
     free(a->blend);
+    free(a->shifted);
     free(a);
 }
 
