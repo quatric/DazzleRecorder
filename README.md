@@ -123,7 +123,9 @@ The GUI (Cocoa on macOS, Win32 on Windows, Xlib on Linux) shows a 4:3 live previ
   **Show Line 21**, **Decode Captions**, **Show Caption Log** and **Clear Caption Log** (empties the log window).
 * **Picture Position** (Advanced menu): knock the picture up, down, left or right when a tape sits off-centre.
   ⌘⌥ and the arrow keys on macOS (⌘⌥0 centres), Ctrl+Shift+arrows on Windows and Ctrl+arrows on Linux
-  (Ctrl+0 centres). Recordings, preview and snapshots move together, and the setting is remembered. The command
+  (Ctrl+0 centres). Up and down move which scan lines are captured, so picture lines come into view rather than the frame just
+  sliding (where the box can; the rest, left and right, and the DVC170 are shifted with black fill).
+  Recordings, preview and snapshots move together, and the setting is remembered. The command
   line recorder takes `--shift X,Y`.
 * **Picture sliders**: brightness, contrast, hue, saturation and sharpness, and **Reset Picture**. They change the capture
   hardware live, so recordings carry them too, and they are remembered. On Windows they are in **Picture Adjustments**, on

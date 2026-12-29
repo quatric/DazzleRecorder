@@ -387,6 +387,7 @@ int main(int argc, char **argv)
         return 1;
     }
     if (line21) dvc100_set_show_line21(dev, 1);
+    g_shift_y = dvc100_set_position(dev, picshift_clamp(g_shift_y)); /* what is left is shifted in software */
     if (cc && !(g_cc = cc608_new(cc_log, NULL))) cc = 0;
     if (picture[0] >= 0) dvc100_set_brightness(dev, picture[0]);
     if (picture[1] >= 0) dvc100_set_contrast(dev, picture[1]);

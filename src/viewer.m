@@ -462,6 +462,7 @@ static volatile int g_peak[2];
     volatile int _previewOn; /* 0: frames are not converted or shown (recording is unaffected) */
     int _widescreen;
     int _shiftX, _shiftY; /* picture position, see picshift.h */
+    int _softY;           /* the part of _shiftY the capture window could not do */
     uint8_t *_shifted;
     NSLayoutConstraint *_aspectConstraint;
     id _engine; /* AVAudioEngine, 10.15 and later only */
@@ -529,7 +530,7 @@ static void audio_cb(const int16_t *s, int frames, void *user)
         cc608_frame(_cc, f->data, f->width, f->height, f->top_field_first);
     pthread_mutex_unlock(&_ccLock);
     /* after the captions, which need line 21 where the source put it */
-    const uint8_t *pic = picshift_yuyv_copy(&_shifted, f->data, f->width, f->height, _shiftX, _shiftY);
+    const uint8_t *pic = picshift_yuyv_copy(&_shifted, f->data, f->width, f->height, _shiftX, _softY);
     pthread_mutex_lock(&_recLock);
     if (_rec)
     {
@@ -731,6 +732,8 @@ static void audio_cb(const int16_t *s, int frames, void *user)
         _timed = YES;
     }
 
+    picshift_load(&_shiftX, &_shiftY);
+    _softY = dvc100_set_position(_dev, _shiftY);
     r = dvc100_start(_dev, frame_cb, (__bridge void *)self);
     if (r)
         [self setStatus:[NSString stringWithFormat:@"Video streaming failed: %s", dvc100_strerror(r)]];
@@ -990,6 +993,7 @@ static void audio_cb(const int16_t *s, int frames, void *user)
 - (void)nudgePicture:(id)sender
 {
     picshift_menu_move(sender, &_shiftX, &_shiftY);
+    _softY = _dev ? dvc100_set_position(_dev, _shiftY) : _shiftY;
 }
 
 - (void)buildMenu
@@ -1131,8 +1135,10 @@ static void audio_cb(const int16_t *s, int frames, void *user)
 
 - (void)applyLine21
 {
-    if (_dev)
+    if (_dev) {
         dvc100_set_show_line21(_dev, _line21 || _ccOn);
+        _softY = dvc100_set_position(_dev, _shiftY); /* line 21 moves the window */
+    }
 }
 
 - (void)line21Changed:(id)sender

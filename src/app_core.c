@@ -53,6 +53,7 @@ struct app {
     volatile int deinterlace;
     volatile int widescreen;
     volatile int shift_x, shift_y;
+    volatile int soft_y; /* the part of shift_y the capture window could not do */
     uint8_t *shifted;
     volatile int stop_after; /* minutes, 0 = no limit */
     volatile int preview;    /* 0: frames are not converted for display (recording is unaffected) */
@@ -106,7 +107,7 @@ static void frame_cb(const dvc100_frame_t *f, void *user)
     /* after the captions, which need line 21 where the source put it */
     const uint8_t *pic =
         picshift_yuyv_copy(&a->shifted, f->data, f->width, f->height, __atomic_load_n(&a->shift_x, __ATOMIC_RELAXED),
-                           __atomic_load_n(&a->shift_y, __ATOMIC_RELAXED));
+                           __atomic_load_n(&a->soft_y, __ATOMIC_RELAXED));
     pthread_mutex_lock(&a->rec_lock);
     if (a->rec) {
         rec_video(a->rec, pic); /* full interlaced frame; ffmpeg deinterlaces properly */
@@ -238,6 +239,7 @@ void app_move_picture(app_t *a, int dir)
     picshift_nudge(dir, &x, &y);
     __atomic_store_n(&a->shift_x, x, __ATOMIC_RELAXED);
     __atomic_store_n(&a->shift_y, y, __ATOMIC_RELAXED);
+    __atomic_store_n(&a->soft_y, dvc100_set_position(a->dev, y), __ATOMIC_RELAXED);
     app_set_setting_int("shift_x", x);
     app_set_setting_int("shift_y", y);
 }
@@ -358,6 +360,7 @@ app_t *app_open(dvc100_input_t input, dvc100_norm_t norm, char *err, int errlen)
     }
     a->shift_x = picshift_clamp(app_setting_int("shift_x", 0));
     a->shift_y = picshift_clamp(app_setting_int("shift_y", 0));
+    a->soft_y = dvc100_set_position(a->dev, a->shift_y);
     sa_set_line_in(app_setting_int("line_in", 0));
     start_audio(a);
     return a;
@@ -446,6 +449,8 @@ static void cc_log_line(const char *line, void *user)
 static void apply_line21(app_t *a)
 {
     dvc100_set_show_line21(a->dev, a->line21 || a->cc != NULL);
+    /* line 21 moves where the window starts, so how far it can go changes with it */
+    __atomic_store_n(&a->soft_y, dvc100_set_position(a->dev, a->shift_y), __ATOMIC_RELAXED);
 }
 
 void app_set_show_line21(app_t *a, int on)
