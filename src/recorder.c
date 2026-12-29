@@ -8,6 +8,7 @@
  * the whole recording.
  */
 #include "recorder.h"
+#include "fieldhold.h"
 
 #include <errno.h>
 #include <pthread.h>
@@ -483,7 +484,7 @@ static void *video_writer(void *arg)
             double video_t = (double)(r->video_in + r->repeated - r->dropped) / fps;
             pthread_mutex_unlock(&r->lock);
             if (audio_t - video_t < 1.5 / fps || copies > 30) break;
-            copies++;
+            if (++copies == 2) field_hold_422(planar, w, h); /* a repeat must not step back in time */
         } while (1);
     }
 out:

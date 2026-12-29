@@ -81,7 +81,7 @@ $(BUILD)/sysaudio.o: src/sysaudio.c src/sysaudio.h | $(BUILD)
 $(BUILD)/audio_coreaudio.o: src/audio_coreaudio.c src/sysaudio.h | $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(BUILD)/recorder.o: src/recorder.c src/recorder.h | $(BUILD)
+$(BUILD)/recorder.o: src/recorder.c src/recorder.h src/fieldhold.h | $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD)/cc608.o: src/cc608.c src/cc608.h | $(BUILD)
@@ -134,7 +134,10 @@ test-crashreport: $(BUILD)/test_crashreport
 	$(BUILD)/test_crashreport
 $(BUILD)/test_picshift: tests/test_picshift.c src/picshift.h | $(BUILD)
 	$(CC) $(CFLAGS) $< -o $@
-test: $(BUILD)/test_picshift $(BUILD)/test_assembler $(BUILD)/test_cc608 $(BUILD)/test_updater $(BUILD)/test_go7007 $(BUILD)/test_mjpeg
+$(BUILD)/test_fieldhold: tests/test_fieldhold.c src/fieldhold.h | $(BUILD)
+	$(CC) $(CFLAGS) $< -o $@
+test: $(BUILD)/test_fieldhold $(BUILD)/test_picshift $(BUILD)/test_assembler $(BUILD)/test_cc608 $(BUILD)/test_updater $(BUILD)/test_go7007 $(BUILD)/test_mjpeg
+	$(BUILD)/test_fieldhold
 	$(BUILD)/test_picshift
 	$(BUILD)/test_assembler
 	$(BUILD)/test_cc608
